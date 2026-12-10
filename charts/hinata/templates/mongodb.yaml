@@ -1,0 +1,158 @@
+{{- if .Values.mongodb.enabled }}
+{{- $name := include "hinata.mongodb.fullname" . }}
+{{- $m := .Values.mongodb }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-scripts
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "mongodb") | nindent 4 }}
+data:
+  run.sh: |
+    {{- .Files.Get "files/mongodb-run.sh" | nindent 4 }}
+  bootstrap.js: |
+    {{- .Files.Get "files/mongodb-bootstrap.js" | nindent 4 }}
+---
+# Headless service: gives the member its stable DNS name. Not-ready addresses
+# are published so the member can find itself while it starts the replica set.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "mongodb") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "hinata.selectorLabels" (dict "ctx" . "component" "mongodb") | nindent 4 }}
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: mongodb
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "mongodb") | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "hinata.selectorLabels" (dict "ctx" . "component" "mongodb") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hinata.selectorLabels" (dict "ctx" . "component" "mongodb") | nindent 8 }}
+        {{- with $m.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/scripts: {{ printf "%s%s" (.Files.Get "files/mongodb-run.sh") (.Files.Get "files/mongodb-bootstrap.js") | sha256sum }}
+        {{- with $m.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "hinata.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      {{- with $m.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $m.podSecurityContext | nindent 8 }}
+      containers:
+        - name: mongodb
+          image: {{ include "hinata.image" $m.image }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          command: ["bash", "/opt/hinata/run.sh"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: HINATA_RS_NAME
+              value: {{ $m.replicaSetName | quote }}
+            - name: HINATA_RS_HOST
+              value: {{ printf "%s:27017" (include "hinata.mongodb.host" .) | quote }}
+            - name: HINATA_APP_SUBJECT
+              value: {{ ternary $m.tls.clientSubject "CN=hinata-app" (not (empty $m.tls.existingSecret)) | quote }}
+            - name: HINATA_WT_CACHE_GB
+              value: {{ $m.wiredTigerCacheSizeGB | quote }}
+          ports:
+            - name: mongodb
+              containerPort: 27017
+          securityContext:
+            {{- toYaml $m.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          startupProbe:
+            exec:
+              command: ["test", "-f", "/tmp/hinata-ready"]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/hinata-ready"]
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: mongodb
+            periodSeconds: 30
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+            - name: configdb
+              mountPath: /data/configdb
+            - name: tmp
+              mountPath: /tmp
+            - name: pki
+              mountPath: /etc/mongo-pki
+              readOnly: true
+            - name: scripts
+              mountPath: /opt/hinata
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: configdb
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: pki
+          secret:
+            secretName: {{ include "hinata.mongodb.tlsSecretName" . }}
+            defaultMode: 0440
+        - name: scripts
+          configMap:
+            name: {{ $name }}-scripts
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "hinata.selectorLabels" (dict "ctx" . "component" "mongodb") | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $m.persistence.accessModes | nindent 10 }}
+        {{- with $m.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $m.persistence.size }}
+{{- end }}

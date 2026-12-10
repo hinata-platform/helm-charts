@@ -1,0 +1,10 @@
+# Second install in CI: NetworkPolicy on, Ingress objects on, no web app.
+serverUrl: https://api.example.test
+app:
+  enabled: false
+ingress:
+  enabled: true
+  tls:
+    enabled: false
+networkPolicy:
+  enabled: true

@@ -1,0 +1,45 @@
+apiVersion: v2
+name: hinata
+description: Self-hosted project management with Hinata. Installs the API server, the web app, a MongoDB replica set with TLS and X.509 sign-in, and SeaweedFS as encrypted file storage.
+type: application
+version: 0.1.0
+appVersion: "latest"
+kubeVersion: ">=1.27.0-0"
+home: https://hinata.ahmadre.com
+icon: https://hinata.ahmadre.com/assets/favicon.svg
+sources:
+  - https://github.com/hinata-platform/helm-charts
+  - https://github.com/hinata-platform/hinata-server
+  - https://github.com/hinata-platform/hinata-app
+keywords:
+  - hinata
+  - project-management
+  - self-hosted
+  - time-tracking
+maintainers:
+  - name: Rebar Ahmad
+    url: https://github.com/Ahmadre
+annotations:
+  artifacthub.io/license: MIT
+  artifacthub.io/prerelease: "false"
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://hinata.ahmadre.com/en/kubernetes.html
+    - name: Chart source
+      url: https://github.com/hinata-platform/helm-charts
+    - name: Hinata server
+      url: https://github.com/hinata-platform/hinata-server
+    - name: Hinata app
+      url: https://github.com/hinata-platform/hinata-app
+  artifacthub.io/images: |
+    - name: hinata-server
+      image: ghcr.io/hinata-platform/hinata-server:latest
+    - name: hinata-app
+      image: ghcr.io/hinata-platform/hinata-app:latest
+    - name: mongo
+      image: docker.io/library/mongo:8.0
+    - name: seaweedfs
+      image: docker.io/chrislusf/seaweedfs:4.48
+  artifacthub.io/changes: |
+    - kind: added
+      description: First release with server, web app, MongoDB with TLS and X.509 sign-in, and SeaweedFS

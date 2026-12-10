@@ -1,0 +1,86 @@
+{{- if .Values.app.enabled }}
+{{- $name := include "hinata.app.fullname" . }}
+{{- $a := .Values.app }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "app") | nindent 4 }}
+spec:
+  type: {{ $a.service.type }}
+  selector:
+    {{- include "hinata.selectorLabels" (dict "ctx" . "component" "app") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $a.service.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "app") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "hinata.selectorLabels" (dict "ctx" . "component" "app") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hinata.selectorLabels" (dict "ctx" . "component" "app") | nindent 8 }}
+        {{- with $a.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $a.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "hinata.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $a.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $a.podSecurityContext | nindent 8 }}
+      containers:
+        - name: app
+          image: {{ include "hinata.image" $a.image }}
+          imagePullPolicy: {{ $a.image.pullPolicy }}
+          env:
+            # The web app reads its server address at start (config.js).
+            - name: HINATA_DEFAULT_SERVER
+              value: {{ default (trimSuffix "/" .Values.serverUrl) $a.defaultServer | quote }}
+          ports:
+            - name: http
+              containerPort: 80
+          securityContext:
+            {{- toYaml $a.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

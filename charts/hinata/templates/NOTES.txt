@@ -1,0 +1,39 @@
+Hinata is starting in namespace {{ .Release.Namespace }}.
+
+The first start takes a few minutes: MongoDB sets up its replica set, SeaweedFS
+creates the bucket, then the server connects. Watch it with:
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+Then check the installation:
+
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+{{- if .Values.ingress.enabled }}
+
+Server:  {{ .Values.serverUrl }}
+{{- if .Values.app.enabled }}
+Web app: {{ .Values.appUrl }}
+{{- end }}
+{{- else }}
+
+No Ingress was created (ingress.enabled=false). Route {{ .Values.serverUrl }} to the
+service {{ include "hinata.server.fullname" . }} on port {{ .Values.server.service.port }}
+{{- if .Values.app.enabled }} and the web app address to {{ include "hinata.app.fullname" . }} on port {{ .Values.app.service.port }}{{ end }}.
+To try it locally:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hinata.server.fullname" . }} 8080:{{ .Values.server.service.port }}
+{{- end }}
+{{- if not .Values.server.setup.autoComplete }}
+
+Open the web app or a Hinata app and connect to {{ .Values.serverUrl }}. The setup
+wizard creates your organization and the first administrator.
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+
+Keep a copy of the Secret {{ include "hinata.fullname" . }}
+{{- if .Values.mongodb.enabled }}{{ if not .Values.mongodb.tls.existingSecret }} and {{ include "hinata.mongodb.tlsSecretName" . }}{{ end }}{{ end }} outside the cluster.
+{{- if .Values.seaweedfs.enabled }}
+Without seaweedfs-sse-kek no stored file can be read again.
+{{- end }}
+{{- end }}

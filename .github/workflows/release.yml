@@ -1,0 +1,60 @@
+name: Release
+
+# Publishes every new chart version: as a GitHub release plus the Helm repository
+# index on GitHub Pages (https://hinata.ahmadre.com/helm-charts), and as an OCI
+# artifact on ghcr.io/hinata-platform/charts.
+on:
+  push:
+    branches: [main]
+    paths: ["charts/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Publish to the Helm repository
+        uses: helm/chart-releaser-action@92c6b97fa9f664492a2592e0d1d80bc6bf378957 # v1.9.0
+        with:
+          skip_existing: true
+        env:
+          CR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish to ghcr.io
+        run: |
+          set -eu
+          for chart in charts/*/; do
+            name=$(helm show chart "$chart" | awk '/^name:/ {print $2}')
+            version=$(helm show chart "$chart" | awk '/^version:/ {print $2}')
+            if helm show chart "oci://ghcr.io/hinata-platform/charts/$name" --version "$version" >/dev/null 2>&1; then
+              echo "$name $version is already on ghcr.io"
+              continue
+            fi
+            helm package "$chart" --destination /tmp/oci
+            helm push "/tmp/oci/$name-$version.tgz" oci://ghcr.io/hinata-platform/charts
+          done
