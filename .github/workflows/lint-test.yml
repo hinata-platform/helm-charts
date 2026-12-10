@@ -1,0 +1,55 @@
+name: Lint and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0
+
+      - name: Lint
+        run: ct lint --config ct.yaml --charts charts/hinata
+
+      - name: Fail without serverUrl
+        run: |
+          if helm template t charts/hinata >/dev/null 2>err.txt; then
+            echo "the chart rendered without serverUrl" >&2
+            exit 1
+          fi
+          grep -q "serverUrl is required" err.txt
+
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+
+      # Installs the chart once per file in charts/hinata/ci, waits until every
+      # pod is ready and runs helm test (server health incl. MongoDB, web app).
+      - name: Install and test
+        run: ct install --config ct.yaml --charts charts/hinata
+
+      - name: Show the pods when something failed
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          for pod in $(kubectl get pods -A --no-headers | awk '$2 ~ /hinata/ {print $1"/"$2}'); do
+            echo "::group::$pod"
+            kubectl -n "${pod%/*}" logs "${pod#*/}" --all-containers --tail=80 || true
+            echo "::endgroup::"
+          done

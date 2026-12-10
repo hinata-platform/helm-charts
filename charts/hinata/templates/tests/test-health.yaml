@@ -1,0 +1,44 @@
+{{- $server := include "hinata.server.fullname" . }}
+# helm test: the server is ready (that includes its MongoDB connection), its
+# overall health is UP, and the web app answers.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "hinata.fullname" . }}-test-health
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: health
+      image: {{ include "hinata.image" .Values.tests.image }}
+      imagePullPolicy: {{ .Values.tests.image.pullPolicy }}
+      command: ["sh", "-c"]
+      args:
+        - |
+          set -eu
+          base="http://{{ $server }}:{{ .Values.server.service.port }}"
+          ready=$(curl -fsS "$base/actuator/health/readiness")
+          echo "server readiness (incl. MongoDB): $ready"
+          echo "$ready" | grep -q '"status":"UP"'
+          health=$(curl -fsS "$base/actuator/health")
+          echo "server health: $health"
+          echo "$health" | grep -q '"status":"UP"'
+          {{- if .Values.app.enabled }}
+          curl -fsS -o /dev/null "http://{{ include "hinata.app.fullname" . }}:{{ .Values.app.service.port }}/"
+          echo "app: answers"
+          {{- end }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]

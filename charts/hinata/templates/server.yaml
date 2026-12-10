@@ -1,0 +1,328 @@
+{{- include "hinata.validate" . }}
+{{- $name := include "hinata.server.fullname" . }}
+{{- $s := .Values.server }}
+{{- $secret := include "hinata.secretName" . }}
+{{- $x509 := include "hinata.mongodb.x509" . }}
+{{- $serverUrl := trimSuffix "/" .Values.serverUrl }}
+{{- $appUrl := trimSuffix "/" .Values.appUrl }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "server") | nindent 4 }}
+spec:
+  type: {{ $s.service.type }}
+  selector:
+    {{- include "hinata.selectorLabels" (dict "ctx" . "component" "server") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $s.service.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "server") | nindent 4 }}
+spec:
+  # One server per installation: scheduled jobs and the setup run in one process.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "hinata.selectorLabels" (dict "ctx" . "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hinata.selectorLabels" (dict "ctx" . "component" "server") | nindent 8 }}
+        {{- with $s.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $s.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "hinata.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $s.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $s.podSecurityContext | nindent 8 }}
+      {{- if $x509 }}
+      initContainers:
+        # Builds the PKCS#12 keystore and truststore the JVM needs from the PEM
+        # certificates, then waits until MongoDB accepts TLS connections.
+        - name: mongodb-keystores
+          image: {{ include "hinata.image" $s.image }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              umask 077
+              rm -f /x509/hinata-app.p12 /x509/truststore.p12
+              openssl pkcs12 -export -in /pki/client.crt -inkey /pki/client.key -name hinata-app \
+                -out /x509/hinata-app.p12 -passout env:STORE_PASSWORD
+              keytool -importcert -noprompt -alias hinata-ca -file /pki/ca.crt \
+                -keystore /x509/truststore.p12 -storetype PKCS12 -storepass:env STORE_PASSWORD >/dev/null
+              {{- if .Values.mongodb.enabled }}
+              for attempt in $(seq 1 120); do
+                if openssl s_client -brief -connect "$MONGO_HOST:27017" -servername "$MONGO_HOST" \
+                    -CAfile /pki/ca.crt -cert /pki/client.crt -key /pki/client.key \
+                    -verify_return_error </dev/null >/dev/null 2>&1; then
+                  echo "MongoDB accepts TLS connections"
+                  exit 0
+                fi
+                echo "waiting for MongoDB at $MONGO_HOST ($attempt)"
+                sleep 5
+              done
+              echo "MongoDB did not answer in ten minutes" >&2
+              exit 1
+              {{- end }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: STORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: mongo-tls-password
+            {{- if .Values.mongodb.enabled }}
+            - name: MONGO_HOST
+              value: {{ include "hinata.mongodb.host" . | quote }}
+            {{- end }}
+          securityContext:
+            {{- toYaml $s.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: pki
+              mountPath: /pki
+              readOnly: true
+            - name: x509
+              mountPath: /x509
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
+      containers:
+        - name: server
+          image: {{ include "hinata.image" $s.image }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            - name: HINATA_BASE_URL
+              value: {{ $serverUrl | quote }}
+            - name: HINATA_WEB_BASE_URL
+              value: {{ default $appUrl $s.webBaseUrl | quote }}
+            - name: HINATA_CORS_ALLOWED_ORIGINS
+              value: {{ default $appUrl $s.corsAllowedOrigins | quote }}
+            - name: HINATA_GATEWAY_BASE_URL
+              value: {{ $s.gatewayBaseUrl | quote }}
+            - name: HINATA_TRUSTED_PROXIES
+              value: {{ $s.trustedProxies | quote }}
+            {{- with $s.privacyPolicyUrl }}
+            - name: HINATA_PRIVACY_POLICY_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HINATA_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: jwt-secret
+            - name: HINATA_ICS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: ics-secret
+                  optional: true
+            # Health: ready means the server can reach MongoDB.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
+              value: readinessState,mongo
+            {{- if not $s.mail.host }}
+            # Without an SMTP server the mail check would keep the overall health DOWN.
+            - name: MANAGEMENT_HEALTH_MAIL_ENABLED
+              value: "false"
+            {{- end }}
+            # MongoDB
+            - name: HINATA_MONGODB_URI
+              value: {{ include "hinata.mongodb.uri" . | quote }}
+            - name: HINATA_MONGO_TLS_ENABLED
+              value: {{ ternary "true" "false" (eq $x509 "true") | quote }}
+            {{- if $x509 }}
+            - name: HINATA_MONGO_TLS_KEYSTORE
+              value: /etc/hinata/x509/hinata-app.p12
+            - name: HINATA_MONGO_TLS_TRUSTSTORE
+              value: /etc/hinata/x509/truststore.p12
+            - name: HINATA_MONGO_TLS_KEYSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: mongo-tls-password
+            - name: HINATA_MONGO_TLS_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: mongo-tls-password
+            {{- end }}
+            # File storage
+            - name: HINATA_STORAGE_PROVIDER
+              value: {{ .Values.storage.provider | quote }}
+            {{- if eq .Values.storage.provider "s3" }}
+            - name: HINATA_S3_ENDPOINT
+              value: {{ include "hinata.s3.endpoint" . | quote }}
+            - name: HINATA_S3_BUCKET
+              value: {{ .Values.storage.s3.bucket | quote }}
+            - name: HINATA_S3_REGION
+              value: {{ .Values.storage.s3.region | quote }}
+            - name: HINATA_S3_ADDRESSING_STYLE
+              value: {{ .Values.storage.s3.addressingStyle | quote }}
+            - name: HINATA_S3_SSE
+              value: {{ ternary "AES256" .Values.storage.s3.sse (and .Values.seaweedfs.enabled (not .Values.storage.s3.endpoint)) | quote }}
+            - name: HINATA_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: s3-access-key
+                  optional: true
+            - name: HINATA_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: s3-secret-key
+                  optional: true
+            {{- else }}
+            - name: HINATA_AZURE_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: azure-connection-string
+            {{- end }}
+            {{- with $s.mail }}
+            {{- if .host }}
+            # Mail
+            - name: HINATA_SMTP_HOST
+              value: {{ .host | quote }}
+            - name: HINATA_SMTP_PORT
+              value: {{ .port | quote }}
+            - name: HINATA_SMTP_USERNAME
+              value: {{ .username | quote }}
+            - name: HINATA_SMTP_AUTH
+              value: {{ .auth | quote }}
+            - name: HINATA_SMTP_STARTTLS
+              value: {{ .starttls | quote }}
+            - name: HINATA_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: smtp-password
+                  optional: true
+            {{- end }}
+            {{- with .from }}
+            - name: HINATA_MAIL_FROM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $s.setup }}
+            {{- if .autoComplete }}
+            # First start without the setup wizard
+            - name: HINATA_SETUP_AUTO_COMPLETE
+              value: "true"
+            - name: HINATA_SETUP_ORGANIZATION_NAME
+              value: {{ .organizationName | quote }}
+            - name: HINATA_SETUP_ADMIN_EMAIL
+              value: {{ .adminEmail | quote }}
+            - name: HINATA_SETUP_ADMIN_USERNAME
+              value: {{ .adminUsername | quote }}
+            - name: HINATA_SETUP_ADMIN_DISPLAY_NAME
+              value: {{ .adminDisplayName | quote }}
+            - name: HINATA_SETUP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: setup-admin-password
+            {{- end }}
+            {{- end }}
+            {{- range $key, $value := $s.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- with $s.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            {{- toYaml $s.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          # The readiness group covers the MongoDB connection (see the env above).
+          startupProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $x509 }}
+            - name: x509
+              mountPath: /etc/hinata/x509
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        {{- if $x509 }}
+        - name: x509
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: pki
+          secret:
+            secretName: {{ include "hinata.mongodb.tlsSecretName" . }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: client.crt
+                path: client.crt
+              - key: client.key
+                path: client.key
+        {{- end }}
+      {{- with $s.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

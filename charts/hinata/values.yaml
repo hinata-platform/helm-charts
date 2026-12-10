@@ -1,0 +1,340 @@
+# Default values for the Hinata chart.
+#
+# The only value you have to set is serverUrl. Everything else has a working
+# default: the chart creates the secrets, the MongoDB certificates and the
+# storage bucket on its own and keeps them across upgrades.
+
+# -- Public HTTPS address of the API server, for example https://api.example.com.
+# Required. Mail links, calendar feeds and the mobile apps use it.
+serverUrl: ""
+
+# -- Public HTTPS address of the web app, for example https://hinata.example.com.
+# Leave empty when you don't serve the web app (app.enabled=false).
+appUrl: ""
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Labels added to every object the chart creates.
+commonLabels: {}
+
+# -- Pull secrets for all pods, for a registry mirror that needs a login.
+imagePullSecrets: []
+
+# -- DNS suffix of your cluster. Only change it if your cluster doesn't use cluster.local.
+clusterDomain: cluster.local
+
+secrets:
+  # -- Name of a Secret you manage yourself (for example with Sealed Secrets or
+  # External Secrets). The chart then creates no Secret of its own. See the
+  # README for the keys it must hold.
+  existingSecret: ""
+  # The values below are only used when existingSecret is empty. Leave them
+  # empty and the chart generates a strong value once and keeps it.
+  # -- Key that signs the sign-in tokens.
+  jwtSecret: ""
+  # -- Key for stored calendar subscription addresses (Base64, at least 32 bytes).
+  icsSecret: ""
+  # -- Password of the SMTP account in server.mail.
+  smtpPassword: ""
+  # -- Password for the first administrator when server.setup.autoComplete is true.
+  setupAdminPassword: ""
+  # -- Access key for an external S3 store (storage.s3).
+  s3AccessKey: ""
+  # -- Secret key for an external S3 store (storage.s3).
+  s3SecretKey: ""
+  # -- Connection string for Azure Blob Storage (storage.provider=azure).
+  azureConnectionString: ""
+
+server:
+  image:
+    repository: ghcr.io/hinata-platform/hinata-server
+    # -- Image tag. Set digest to pin an exact build.
+    tag: latest
+    # -- Image digest, for example sha256:abc... Takes precedence over tag.
+    digest: ""
+    pullPolicy: Always
+
+  # -- Addresses of your ingress controller or load balancer, as CIDR list
+  # (for example 10.42.0.0/16). Only requests from there may set
+  # X-Forwarded-For, so rate limits see the real client address.
+  trustedProxies: ""
+
+  # -- Allowed browser origins. Defaults to appUrl.
+  corsAllowedOrigins: ""
+
+  # -- Address of the web app used in mail links. Defaults to appUrl.
+  webBaseUrl: ""
+
+  # -- Hinata Connect gateway for push notifications and app links.
+  gatewayBaseUrl: https://connect.hinata.ahmadre.com
+
+  # -- Link to your privacy policy, shown in the apps.
+  privacyPolicyUrl: ""
+
+  mail:
+    # -- SMTP server. Without it Hinata sends no mail.
+    host: ""
+    port: 587
+    username: ""
+    auth: true
+    starttls: true
+    # -- Sender address of all mail.
+    from: ""
+
+  setup:
+    # -- Create the organization and first administrator at the first start
+    # instead of using the setup wizard in the app.
+    autoComplete: false
+    organizationName: ""
+    adminEmail: ""
+    adminUsername: ""
+    adminDisplayName: ""
+
+  # -- More settings as plain environment variables, for example
+  # HINATA_ICS_ALLOWED_HOSTS: "calendar.example.com". All of them are listed in
+  # the configuration reference of the documentation.
+  env: {}
+
+  # -- More environment variables in the full Kubernetes form (valueFrom and so on).
+  extraEnv: []
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 768Mi
+    limits:
+      memory: 2Gi
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+  # -- The server image runs as its own user with the fixed id 10001.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+app:
+  # -- Serve the web app from the cluster.
+  enabled: true
+  image:
+    repository: ghcr.io/hinata-platform/hinata-app
+    tag: latest
+    digest: ""
+    pullPolicy: Always
+
+  # -- Server the web app connects to. Defaults to serverUrl. Empty shows the
+  # connect screen, where people enter a server address themselves.
+  defaultServer: ""
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+  # -- The web app image is nginx. It writes its runtime config at start, so the
+  # root filesystem stays writable and nginx starts as root, then drops to its
+  # own user for the workers.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+      add: ["CHOWN", "SETGID", "SETUID", "NET_BIND_SERVICE"]
+
+ingress:
+  # -- Create Ingress objects for the server and the web app. The hosts come
+  # from serverUrl and appUrl.
+  enabled: false
+  # -- Ingress class, for example nginx or traefik.
+  className: ""
+  # -- Annotations for both Ingress objects, for example
+  # cert-manager.io/cluster-issuer: letsencrypt.
+  annotations: {}
+  tls:
+    # -- Add a TLS section for each host.
+    enabled: true
+    # -- Secret with the certificate for the server host. Defaults to <release>-server-tls.
+    serverSecretName: ""
+    # -- Secret with the certificate for the web app host. Defaults to <release>-app-tls.
+    appSecretName: ""
+
+mongodb:
+  # -- Run MongoDB in the cluster. Set to false to use your own MongoDB (see external).
+  enabled: true
+  image:
+    repository: docker.io/library/mongo
+    tag: "8.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # -- Name of the replica set.
+  replicaSetName: rs0
+
+  # -- WiredTiger cache in GB. Keep it well below the memory limit.
+  wiredTigerCacheSizeGB: 1
+
+  persistence:
+    size: 20Gi
+    # -- Storage class. Empty uses the cluster default.
+    storageClass: ""
+    accessModes: ["ReadWriteOnce"]
+
+  tls:
+    # -- Secret with your own certificates instead of generated ones. Keys:
+    # ca.crt, tls.crt and tls.key (the MongoDB server), client.crt and
+    # client.key (the Hinata server), keyfile (replica set key) and
+    # root-password (MongoDB administrator).
+    existingSecret: ""
+    # -- Subject of the client certificate in RFC 2253 form. MongoDB uses it as
+    # the user name of the Hinata server.
+    clientSubject: "CN=hinata-app"
+    # -- Validity of generated certificates in days.
+    validityDays: 3650
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 512Mi
+    limits:
+      memory: 3Gi
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+  external:
+    # -- Connection string of your own MongoDB, used when mongodb.enabled is
+    # false. It must name a replica set, for example
+    # mongodb://db1:27017,db2:27017/hinata?replicaSet=rs0&tls=true&authMechanism=MONGODB-X509&authSource=$external
+    uri: ""
+    tls:
+      # -- Sign in with a client certificate (MONGODB-X509).
+      enabled: true
+      # -- Secret with ca.crt, client.crt and client.key for your MongoDB.
+      existingSecret: ""
+
+storage:
+  # -- s3 or azure.
+  provider: s3
+  s3:
+    # -- Endpoint of an external S3 store. Empty uses the bundled SeaweedFS.
+    endpoint: ""
+    bucket: hinata
+    region: us-east-1
+    # -- path or virtual.
+    addressingStyle: path
+    # -- Server-side encryption Hinata asks for on every write, for example
+    # AES256. Always AES256 with the bundled SeaweedFS.
+    sse: ""
+
+seaweedfs:
+  # -- Run SeaweedFS in the cluster as S3 store. Set to false for AWS S3,
+  # another S3 compatible store or Azure (see storage).
+  enabled: true
+  image:
+    repository: docker.io/chrislusf/seaweedfs
+    tag: "4.48"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  persistence:
+    size: 50Gi
+    storageClass: ""
+    accessModes: ["ReadWriteOnce"]
+
+  # -- Add a read-only identity for backups. Its keys are generated into the
+  # chart Secret (seaweedfs-backup-access-key, seaweedfs-backup-secret-key).
+  backupIdentity: false
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 2Gi
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+tests:
+  # -- Image for helm test. It only needs curl.
+  image:
+    repository: docker.io/curlimages/curl
+    tag: "8.17.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+
+networkPolicy:
+  # -- Only let the Hinata server reach MongoDB and SeaweedFS. Needs a network
+  # plugin that enforces NetworkPolicy.
+  enabled: false
