@@ -21,3 +21,25 @@ maintainers:
     url: https://github.com/Ahmadre
 annotations:
   artifacthub.io/license: MIT
+  artifacthub.io/prerelease: "false"
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://hinata.ahmadre.com/en/kubernetes.html
+    - name: Chart source
+      url: https://github.com/hinata-platform/helm-charts
+    - name: Hinata server
+      url: https://github.com/hinata-platform/hinata-server
+    - name: Hinata app
+      url: https://github.com/hinata-platform/hinata-app
+  artifacthub.io/images: |
+    - name: hinata-server
+      image: ghcr.io/hinata-platform/hinata-server:latest
+    - name: hinata-app
+      image: ghcr.io/hinata-platform/hinata-app:latest
+    - name: mongo
+      image: docker.io/library/mongo:8.0
+    - name: seaweedfs
+      image: docker.io/chrislusf/seaweedfs:4.48
+  artifacthub.io/changes: |
+    - kind: added
+      description: First release with server, web app, MongoDB with TLS and X.509 sign-in, and SeaweedFS
