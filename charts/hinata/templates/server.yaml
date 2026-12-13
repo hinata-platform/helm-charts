@@ -146,6 +146,18 @@ spec:
                   name: {{ $secret }}
                   key: ics-secret
                   optional: true
+            - name: HINATA_GIT_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: git-token-secret
+                  optional: true
+            - name: HINATA_DATA_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: data-secret
+                  optional: true
             # Health: ready means the server can reach MongoDB.
             - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
               value: readinessState,mongo

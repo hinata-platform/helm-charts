@@ -2,7 +2,7 @@ name: Release
 
 # Publishes every new chart version: as a GitHub release plus the Helm repository
 # index on GitHub Pages (https://hinata.ahmadre.com/helm-charts), and as an OCI
-# artifact on ghcr.io/hinata-platform/charts.
+# artifact on ghcr.io/hinata-platform/charts, signed with cosign (keyless, GitHub OIDC).
 on:
   push:
     branches: [main]
@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write # keyless cosign signature of the OCI chart
 
 concurrency:
   group: release
@@ -45,6 +46,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Publish to ghcr.io
         run: |
           set -eu
@@ -56,5 +59,11 @@ jobs:
               continue
             fi
             helm package "$chart" --destination /tmp/oci
-            helm push "/tmp/oci/$name-$version.tgz" oci://ghcr.io/hinata-platform/charts
+            digest=$(helm push "/tmp/oci/$name-$version.tgz" oci://ghcr.io/hinata-platform/charts 2>&1 | tee /dev/stderr | awk '/^Digest:/ {print $2}')
+            [ -n "$digest" ] || { echo "no digest from helm push"; exit 1; }
+            # Sign the pushed digest, not the tag, so the signature covers exactly this chart.
+            cosign sign --yes "ghcr.io/hinata-platform/charts/$name@$digest"
+            cosign verify "ghcr.io/hinata-platform/charts/$name:$version" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
           done
