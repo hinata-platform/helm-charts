@@ -26,4 +26,27 @@ spec:
         - port: {{ $port }}
 {{- end }}
 {{- end }}
+{{- if .Values.kms.openbao.enabled }}
+---
+# Only the Hinata server may reach OpenBao; its init container talks to it
+# inside the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hinata.openbao.fullname" . }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hinata.selectorLabels" (dict "ctx" . "component" "openbao") | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "hinata.selectorLabels" (dict "ctx" . "component" "server") | nindent 14 }}
+      ports:
+        - port: 8200
+{{- end }}
 {{- end }}

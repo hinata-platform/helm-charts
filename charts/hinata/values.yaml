@@ -37,8 +37,9 @@ secrets:
   icsSecret: ""
   # -- Key for Git tokens and webhook secrets stored in the database (at least 32 characters).
   gitTokenSecret: ""
-  # -- Key for secrets stored in the database, such as 2FA secrets and mail passwords
-  # (Base64, at least 32 bytes). Once data is stored with it, it can't be changed.
+  # -- Master key for secrets stored in the database, such as 2FA secrets and
+  # mail passwords (Base64, at least 32 bytes). Once data is stored with it, it
+  # can't be changed. Generated only when no key service is configured (kms).
   dataSecret: ""
   # -- Password of the SMTP account in server.mail.
   smtpPassword: ""
@@ -331,6 +332,94 @@ seaweedfs:
     capabilities:
       drop: ["ALL"]
 
+# Key service for the master key that protects the secrets in the database.
+# Without one, the master key comes from secrets.dataSecret. We recommend a key
+# service: the master key then never leaves it. See "Encryption keys" in the README.
+kms:
+  # -- Where new data keys are wrapped: local (secrets.dataSecret) or openbao.
+  # Empty means openbao whenever kms.openbao or kms.external is set. While both
+  # are configured the other one stays readable, so switching moves every data
+  # key at the next start.
+  provider: ""
+
+  openbao:
+    # -- Run OpenBao in the cluster as key service (Transit). It unseals itself
+    # with a static key, and the server signs in with its ServiceAccount.
+    enabled: false
+    image:
+      repository: quay.io/openbao/openbao
+      tag: "2.7.3"
+      digest: "sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+      pullPolicy: IfNotPresent
+
+    # -- Name of the Transit key.
+    keyName: hinata
+
+    seal:
+      # -- Secret with the 32-byte unseal key under unseal.key (for example
+      # from Sealed Secrets). Empty generates one, keeps it across upgrades and
+      # uninstalls, and stores it in the cluster next to the data: keep a copy
+      # outside and prefer your own Secret in production.
+      existingSecret: ""
+
+    tls:
+      # -- Secret with your own ca.crt, tls.crt and tls.key for OpenBao. The
+      # certificate must name <release>-openbao.<namespace>.svc.<clusterDomain>.
+      existingSecret: ""
+      # -- Validity of the generated certificates in days.
+      validityDays: 3650
+
+    persistence:
+      size: 1Gi
+      storageClass: ""
+      accessModes: ["ReadWriteOnce"]
+
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+
+    podAnnotations: {}
+    podLabels: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    priorityClassName: ""
+
+    # -- The OpenBao image runs as the user openbao (100, group 1000).
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 100
+      runAsGroup: 1000
+      fsGroup: 1000
+      seccompProfile:
+        type: RuntimeDefault
+
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+
+  external:
+    # -- Address of your own OpenBao or Vault-compatible Transit, https only.
+    address: ""
+    # -- Secret with ca.crt when its certificate isn't signed by a public CA.
+    caCertSecret: ""
+    # -- Transit mount and key name.
+    transitMount: transit
+    keyName: hinata
+    # -- kubernetes (the server's ServiceAccount, audience "openbao") or token.
+    auth: kubernetes
+    # -- Role for kubernetes sign-in.
+    role: hinata-server
+    # -- Mount of the Kubernetes auth method.
+    authMount: kubernetes
+    # -- Secret with the key token, for auth=token.
+    tokenSecret: ""
+
 tests:
   # -- Image for helm test. It only needs curl.
   image:
@@ -340,6 +429,6 @@ tests:
     pullPolicy: IfNotPresent
 
 networkPolicy:
-  # -- Only let the Hinata server reach MongoDB and SeaweedFS. Needs a network
-  # plugin that enforces NetworkPolicy.
+  # -- Only let the Hinata server reach MongoDB, SeaweedFS and OpenBao. Needs a
+  # network plugin that enforces NetworkPolicy.
   enabled: false

@@ -1,0 +1,9 @@
+# Third install in CI: OpenBao as key service, with NetworkPolicy.
+serverUrl: https://api.example.test
+app:
+  enabled: false
+kms:
+  openbao:
+    enabled: true
+networkPolicy:
+  enabled: true

@@ -99,7 +99,7 @@ well, for example with Velero, or with `mongodump` and an S3 copy of the bucket.
 | What | How |
 | --- | --- |
 | Server to MongoDB | TLS with certificates from a CA the chart creates (RSA 2048, valid for `mongodb.tls.validityDays`, 3650 days by default). The server signs in with its client certificate (X.509), MongoDB accepts nothing without TLS. To replace the certificates, delete the Secret `<release>-mongodb-tls` and run `helm upgrade`, or bring your own with `mongodb.tls.existingSecret`. |
-| Secrets in MongoDB | 2FA secrets, SMTP, IMAP, SSO, LDAP and Git provider passwords, mailbox passwords and the push gateway secret are stored with AES-256-GCM under `data-secret`. Git tokens and webhook secrets use AES-256-GCM under `git-token-secret`. Values stored before the key was set are encrypted at the next start. |
+| Secrets in MongoDB | 2FA secrets, SMTP, IMAP, SSO, LDAP and Git provider passwords, mailbox passwords and the push gateway secret are stored with AES-256-GCM under data keys, and the data keys under a master key: `data-secret`, or a key in OpenBao (see Key service). Git tokens and webhook secrets use AES-256-GCM under `git-token-secret`. Values stored before the key was set are encrypted at the next start. |
 | Passwords | Argon2id (RFC 9106: 64 MiB, 3 passes, 4 lanes). Older BCrypt hashes are replaced at the next sign-in. |
 | Files | SeaweedFS stores every object with SSE-S3 under `seaweedfs-sse-kek`. For an external S3 store set `storage.s3.sse`. |
 | Traffic from outside | TLS ends at your ingress, which the chart doesn't configure. We recommend TLS 1.3 only, with the hybrid post-quantum key exchange `X25519MLKEM768` first where your ingress supports it. |
@@ -110,6 +110,42 @@ With several nodes it crosses the network; a CNI that encrypts traffic between n
 Cilium or Calico with WireGuard) adds a second layer.
 
 `data-secret` can't be changed once data is stored with it. Keep a copy, see Back up the secrets.
+With a key service you can move away from it, see below.
+
+## Key service (OpenBao)
+
+We recommend keeping the master key in a key service. Hinata then only asks it to wrap and
+unwrap data keys, and the master key never leaves it. You have three ways:
+
+| Way | Values |
+| --- | --- |
+| `data-secret` in the chart Secret | Nothing to set. The default without a key service. |
+| OpenBao in the cluster | `kms.openbao.enabled=true` |
+| Your own OpenBao or Vault-compatible Transit | `kms.external.address`, `kms.external.auth` and the values below it |
+
+With `kms.openbao.enabled` the chart runs OpenBao as a StatefulSet with raft storage, TLS from
+a CA it creates, and an audit log in the pod log. OpenBao unseals itself after a restart with a
+static key from the Secret `<release>-openbao-seal`. An init container sets OpenBao up once:
+Transit with the key `hinata`, a policy that only allows wrapping, unwrapping and reading the key
+version, and Kubernetes sign-in for the server's ServiceAccount (token audience `openbao`). It
+then revokes the root token and prints a recovery key once:
+
+```sh
+kubectl -n hinata logs hinata-openbao-0 -c init
+```
+
+Keep the recovery key offline; you need it only to change OpenBao's setup later
+(`bao operator generate-root`). Whoever can read the seal Secret and the OpenBao volume can
+read the master key, so keep copies of the two apart and prefer your own Secret
+(`kms.openbao.seal.existingSecret`, key `unseal.key`, 32 random bytes) in production.
+
+A new install with a key service gets no `data-secret`. An installation that already has one
+keeps it; the server then moves every data key to OpenBao at the next start, and you can
+remove `data-secret` afterwards. To go back, set `kms.provider=local` while both are there.
+
+For your own OpenBao, enable Transit with a key, a policy with `update` on
+`transit/encrypt/<key>` and `transit/decrypt/<key>` and `read` on `transit/keys/<key>`, and a
+Kubernetes role bound to the ServiceAccount `<release>-server` with the audience `openbao`.
 
 ## Verify the chart
 
@@ -137,6 +173,9 @@ mongodb:
     existingSecret: hinata-mongodb-tls
 ```
 
+With `kms.openbao.enabled` do the same for OpenBao's certificate and unseal key
+(`kms.openbao.tls.existingSecret`, `kms.openbao.seal.existingSecret`).
+
 `hinata-secrets` needs these keys:
 
 | Key | Content |
@@ -144,7 +183,7 @@ mongodb:
 | `jwt-secret` | Random string, at least 64 characters |
 | `mongo-tls-password` | Random string, password of the in-pod keystores |
 | `ics-secret` | Optional. Base64 of 32 random bytes, turns on calendar subscriptions |
-| `data-secret` | Optional. Base64 of 32 random bytes (`openssl rand -base64 32`), encrypts the secrets the server stores in MongoDB |
+| `data-secret` | Base64 of 32 random bytes (`openssl rand -base64 32`), master key for the secrets the server stores in MongoDB. Not needed with a key service (kms) |
 | `git-token-secret` | Optional. Random string, at least 32 characters; without it Git repositories can't be connected |
 | `s3-access-key`, `s3-secret-key` | Keys of Hinata's S3 identity |
 | `seaweedfs-admin-access-key`, `seaweedfs-admin-secret-key` | Only with SeaweedFS. Admin identity |
@@ -212,7 +251,7 @@ brings the newest images.
 | `secrets.existingSecret` | `""` | Use your own Secret, see GitOps. |
 | `secrets.smtpPassword` | `""` | Password of the SMTP account. |
 | `secrets.setupAdminPassword` | `""` | Password of the first administrator with `server.setup.autoComplete`. |
-| `secrets.dataSecret` | generated | Key for secrets stored in MongoDB, see Encryption. |
+| `secrets.dataSecret` | generated without kms | Master key for secrets stored in MongoDB, see Encryption. |
 | `secrets.gitTokenSecret` | generated | Key for stored Git tokens, see Encryption. |
 | `server.image.tag` / `.digest` | `latest` / `""` | Server image. |
 | `server.trustedProxies` | `""` | CIDR list of your ingress or load balancer. |
@@ -244,7 +283,19 @@ brings the newest images.
 | `seaweedfs.enabled` | `true` | Run SeaweedFS in the cluster. |
 | `seaweedfs.persistence.size` | `50Gi` | |
 | `seaweedfs.backupIdentity` | `false` | Add a read-only S3 identity for backups. |
-| `networkPolicy.enabled` | `false` | Restrict access to MongoDB and SeaweedFS. |
+| `kms.provider` | `""` | `local` or `openbao`; empty picks `openbao` when a key service is set. |
+| `kms.openbao.enabled` | `false` | Run OpenBao in the cluster as key service. |
+| `kms.openbao.keyName` | `hinata` | Name of the Transit key. |
+| `kms.openbao.seal.existingSecret` | `""` | Your own unseal key (`unseal.key`). |
+| `kms.openbao.tls.existingSecret` | `""` | Your own `ca.crt`, `tls.crt`, `tls.key`, see GitOps. |
+| `kms.openbao.persistence.size` | `1Gi` | |
+| `kms.external.address` | `""` | Your own OpenBao, `https://` only. |
+| `kms.external.caCertSecret` | `""` | Secret with `ca.crt` for it. |
+| `kms.external.transitMount` / `keyName` | `transit` / `hinata` | |
+| `kms.external.auth` | `kubernetes` | `kubernetes` or `token`. |
+| `kms.external.role` / `authMount` | `hinata-server` / `kubernetes` | Kubernetes sign-in. |
+| `kms.external.tokenSecret` | `""` | Secret with `token`, for `auth=token`. |
+| `networkPolicy.enabled` | `false` | Restrict access to MongoDB, SeaweedFS and OpenBao. |
 | `imagePullSecrets` | `[]` | For a registry mirror. |
 | `clusterDomain` | `cluster.local` | |
 
