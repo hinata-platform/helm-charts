@@ -2,7 +2,7 @@ apiVersion: v2
 name: hinata
 description: Self-hosted project management with Hinata. Installs the API server, the web app, a MongoDB replica set with TLS and X.509 sign-in, and SeaweedFS as encrypted file storage.
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "latest"
 kubeVersion: ">=1.27.0-0"
 home: https://hinata.ahmadre.com

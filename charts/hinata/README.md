@@ -76,7 +76,7 @@ Pass secret values with `--set` or a separate values file that you keep out of v
 | Deployment `<release>-app` | The web app (nginx). It reads `serverUrl` at start. |
 | StatefulSet `<release>-mongodb` | One MongoDB member, started as replica set `rs0`. At every start it makes sure the replica set, the administrator `root` and the X.509 user of the server exist. |
 | StatefulSet `<release>-seaweedfs` | S3 store with an identity limited to Hinata's bucket. At every start it makes sure the bucket exists with SSE-S3 as its default. |
-| Secret `<release>` | Sign-in key, calendar key, S3 and SeaweedFS keys. |
+| Secret `<release>` | Sign-in key, calendar key, data and Git keys, S3 and SeaweedFS keys. |
 | Secret `<release>-mongodb-tls` | CA, MongoDB server certificate, client certificate of the server, replica set key and the password of `root`. |
 | Ingress `<release>-server`, `<release>-app` | Only with `ingress.enabled`. |
 | NetworkPolicy | Only with `networkPolicy.enabled`. Lets nothing but the server reach MongoDB and SeaweedFS. |
@@ -90,8 +90,37 @@ volumes in place, and a new install picks them up again. Still keep a copy outsi
 kubectl -n hinata get secret hinata hinata-mongodb-tls -o yaml > hinata-secrets.yaml
 ```
 
-Without `seaweedfs-sse-kek` no file stored in SeaweedFS can be read again. Back up the volumes as
+Without `seaweedfs-sse-kek` no file stored in SeaweedFS can be read again, and without
+`data-secret` and `git-token-secret` the server can't read the secrets it stored in MongoDB. Back up the volumes as
 well, for example with Velero, or with `mongodump` and an S3 copy of the bucket.
+
+## Encryption
+
+| What | How |
+| --- | --- |
+| Server to MongoDB | TLS with certificates from a CA the chart creates (RSA 2048, valid for `mongodb.tls.validityDays`, 3650 days by default). The server signs in with its client certificate (X.509), MongoDB accepts nothing without TLS. To replace the certificates, delete the Secret `<release>-mongodb-tls` and run `helm upgrade`, or bring your own with `mongodb.tls.existingSecret`. |
+| Secrets in MongoDB | 2FA secrets, SMTP, IMAP, SSO, LDAP and Git provider passwords, mailbox passwords and the push gateway secret are stored with AES-256-GCM under `data-secret`. Git tokens and webhook secrets use AES-256-GCM under `git-token-secret`. Values stored before the key was set are encrypted at the next start. |
+| Passwords | Argon2id (RFC 9106: 64 MiB, 3 passes, 4 lanes). Older BCrypt hashes are replaced at the next sign-in. |
+| Files | SeaweedFS stores every object with SSE-S3 under `seaweedfs-sse-kek`. For an external S3 store set `storage.s3.sse`. |
+| Traffic from outside | TLS ends at your ingress, which the chart doesn't configure. We recommend TLS 1.3 only, with the hybrid post-quantum key exchange `X25519MLKEM768` first where your ingress supports it. |
+
+The TLS connection between the server and MongoDB uses a classical key exchange: the `mongo:8.0`
+image ships OpenSSL 3.0, which has no ML-KEM. On a single node this traffic stays on the machine.
+With several nodes it crosses the network; a CNI that encrypts traffic between nodes (for example
+Cilium or Calico with WireGuard) adds a second layer.
+
+`data-secret` can't be changed once data is stored with it. Keep a copy, see Back up the secrets.
+
+## Verify the chart
+
+From version 0.2.0 on, every chart on ghcr.io is signed with cosign, without a key of our own
+(GitHub's OIDC token of the release workflow):
+
+```sh
+cosign verify ghcr.io/hinata-platform/charts/hinata:<version> \
+  --certificate-identity-regexp '^https://github.com/hinata-platform/helm-charts/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## GitOps (Argo CD, Flux)
 
@@ -115,6 +144,8 @@ mongodb:
 | `jwt-secret` | Random string, at least 64 characters |
 | `mongo-tls-password` | Random string, password of the in-pod keystores |
 | `ics-secret` | Optional. Base64 of 32 random bytes, turns on calendar subscriptions |
+| `data-secret` | Optional. Base64 of 32 random bytes (`openssl rand -base64 32`), encrypts the secrets the server stores in MongoDB |
+| `git-token-secret` | Optional. Random string, at least 32 characters; without it Git repositories can't be connected |
 | `s3-access-key`, `s3-secret-key` | Keys of Hinata's S3 identity |
 | `seaweedfs-admin-access-key`, `seaweedfs-admin-secret-key` | Only with SeaweedFS. Admin identity |
 | `seaweedfs-sse-kek` | Only with SeaweedFS. 64 hex characters (`openssl rand -hex 32`) |
@@ -181,6 +212,8 @@ brings the newest images.
 | `secrets.existingSecret` | `""` | Use your own Secret, see GitOps. |
 | `secrets.smtpPassword` | `""` | Password of the SMTP account. |
 | `secrets.setupAdminPassword` | `""` | Password of the first administrator with `server.setup.autoComplete`. |
+| `secrets.dataSecret` | generated | Key for secrets stored in MongoDB, see Encryption. |
+| `secrets.gitTokenSecret` | generated | Key for stored Git tokens, see Encryption. |
 | `server.image.tag` / `.digest` | `latest` / `""` | Server image. |
 | `server.trustedProxies` | `""` | CIDR list of your ingress or load balancer. |
 | `server.corsAllowedOrigins` | `appUrl` | Allowed browser origins. |

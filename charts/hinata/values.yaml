@@ -35,6 +35,11 @@ secrets:
   jwtSecret: ""
   # -- Key for stored calendar subscription addresses (Base64, at least 32 bytes).
   icsSecret: ""
+  # -- Key for Git tokens and webhook secrets stored in the database (at least 32 characters).
+  gitTokenSecret: ""
+  # -- Key for secrets stored in the database, such as 2FA secrets and mail passwords
+  # (Base64, at least 32 bytes). Once data is stored with it, it can't be changed.
+  dataSecret: ""
   # -- Password of the SMTP account in server.mail.
   smtpPassword: ""
   # -- Password for the first administrator when server.setup.autoComplete is true.
