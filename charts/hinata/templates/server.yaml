@@ -5,6 +5,21 @@
 {{- $x509 := include "hinata.mongodb.x509" . }}
 {{- $serverUrl := trimSuffix "/" .Values.serverUrl }}
 {{- $appUrl := trimSuffix "/" .Values.appUrl }}
+{{- $kmsAddress := include "hinata.kms.address" . }}
+{{- $kmsK8s := include "hinata.kms.kubernetesAuth" . }}
+{{- $kmsCa := include "hinata.kms.caSecretName" . }}
+{{- $kmsTokenSecret := ternary .Values.kms.external.tokenSecret "" (and (not .Values.kms.openbao.enabled) (eq .Values.kms.external.auth "token")) }}
+{{- if $kmsK8s }}
+# Signs in to the key service; the token is mounted with the audience "openbao".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "server") | nindent 4 }}
+automountServiceAccountToken: false
+---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -47,6 +62,9 @@ spec:
       {{- end }}
     spec:
       {{- include "hinata.imagePullSecrets" . | nindent 6 }}
+      {{- if $kmsK8s }}
+      serviceAccountName: {{ $name }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       {{- with $s.priorityClassName }}
@@ -54,8 +72,10 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $s.podSecurityContext | nindent 8 }}
-      {{- if $x509 }}
+      {{- if or $x509 .Values.kms.openbao.enabled }}
       initContainers:
+      {{- end }}
+      {{- if $x509 }}
         # Builds the PKCS#12 keystore and truststore the JVM needs from the PEM
         # certificates, then waits until MongoDB accepts TLS connections.
         - name: mongodb-keystores
@@ -114,6 +134,47 @@ spec:
             - name: tmp
               mountPath: /tmp
       {{- end }}
+      {{- if .Values.kms.openbao.enabled }}
+        # Waits until OpenBao is initialised and unsealed; the server does not
+        # start without its master key.
+        - name: wait-for-openbao
+          image: {{ include "hinata.image" $s.image }}
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              host={{ include "hinata.openbao.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}
+              for attempt in $(seq 1 120); do
+                if printf 'GET /v1/sys/health HTTP/1.0\r\nHost: %s\r\n\r\n' "$host" \
+                    | openssl s_client -quiet -connect "$host:8200" -servername "$host" \
+                      -CAfile /etc/hinata/kms/ca.crt -verify_return_error 2>/dev/null \
+                    | head -1 | grep -q ' 200 '; then
+                  echo "OpenBao is unsealed"
+                  exit 0
+                fi
+                echo "waiting for OpenBao at $host ($attempt)"
+                sleep 5
+              done
+              echo "OpenBao was not ready in ten minutes" >&2
+              exit 1
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            {{- toYaml $s.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: kms-ca
+              mountPath: /etc/hinata/kms
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
       containers:
         - name: server
           image: {{ include "hinata.image" $s.image }}
@@ -158,6 +219,36 @@ spec:
                   name: {{ $secret }}
                   key: data-secret
                   optional: true
+            # Master key: local (HINATA_DATA_SECRET) or the key service.
+            - name: HINATA_KMS_PROVIDER
+              value: {{ include "hinata.kms.provider" . | quote }}
+            {{- if $kmsAddress }}
+            - name: HINATA_KMS_ADDRESS
+              value: {{ $kmsAddress | quote }}
+            {{- if $kmsCa }}
+            - name: HINATA_KMS_CA_CERT
+              value: /etc/hinata/kms/ca.crt
+            {{- end }}
+            - name: HINATA_KMS_TRANSIT_MOUNT
+              value: {{ ternary "transit" .Values.kms.external.transitMount .Values.kms.openbao.enabled | quote }}
+            - name: HINATA_KMS_KEY_NAME
+              value: {{ ternary .Values.kms.openbao.keyName .Values.kms.external.keyName .Values.kms.openbao.enabled | quote }}
+            {{- if $kmsK8s }}
+            - name: HINATA_KMS_AUTH
+              value: kubernetes
+            - name: HINATA_KMS_ROLE
+              value: {{ ternary "hinata-server" .Values.kms.external.role .Values.kms.openbao.enabled | quote }}
+            {{- if and (not .Values.kms.openbao.enabled) (ne .Values.kms.external.authMount "kubernetes") }}
+            - name: OPENFLE_OPENBAO_AUTH_MOUNT
+              value: {{ .Values.kms.external.authMount | quote }}
+            {{- end }}
+            {{- else }}
+            - name: HINATA_KMS_AUTH
+              value: token
+            - name: HINATA_KMS_TOKEN_FILE
+              value: /etc/hinata/kms-token/token
+            {{- end }}
+            {{- end }}
             # Health: ready means the server can reach MongoDB.
             - name: MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE
               value: readinessState,mongo
@@ -305,6 +396,21 @@ spec:
               mountPath: /etc/hinata/x509
               readOnly: true
             {{- end }}
+            {{- if and $kmsAddress $kmsCa }}
+            - name: kms-ca
+              mountPath: /etc/hinata/kms
+              readOnly: true
+            {{- end }}
+            {{- if $kmsK8s }}
+            - name: kms-sa-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- end }}
+            {{- if $kmsTokenSecret }}
+            - name: kms-token
+              mountPath: /etc/hinata/kms-token
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -325,6 +431,35 @@ spec:
                 path: client.crt
               - key: client.key
                 path: client.key
+        {{- end }}
+        {{- if and $kmsAddress $kmsCa }}
+        - name: kms-ca
+          secret:
+            secretName: {{ $kmsCa }}
+            defaultMode: 0444
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if $kmsK8s }}
+        # Only the token, for the key service: no access to the Kubernetes API.
+        - name: kms-sa-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: openbao
+                  expirationSeconds: 3600
+        {{- end }}
+        {{- if $kmsTokenSecret }}
+        - name: kms-token
+          secret:
+            secretName: {{ $kmsTokenSecret }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
         {{- end }}
       {{- with $s.nodeSelector }}
       nodeSelector:

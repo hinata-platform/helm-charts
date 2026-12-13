@@ -1,0 +1,274 @@
+{{- if .Values.kms.openbao.enabled }}
+{{- $name := include "hinata.openbao.fullname" . }}
+{{- $o := .Values.kms.openbao }}
+{{- $ns := .Release.Namespace }}
+{{- $cd := .Values.clusterDomain }}
+{{- $tlsName := default (printf "%s-tls" $name) $o.tls.existingSecret }}
+{{- $sealName := default (printf "%s-seal" $name) $o.seal.existingSecret }}
+{{- $config := include "hinata.openbao.config" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+data:
+  config.hcl: |
+    {{- $config | nindent 4 }}
+  init.sh: |
+    {{- .Files.Get "files/openbao-init.sh" | nindent 4 }}
+{{- if not $o.tls.existingSecret }}
+---
+{{- $oldTls := dict }}
+{{- with (lookup "v1" "Secret" $ns $tlsName) }}
+{{- $oldTls = .data | default dict }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $tlsName }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+{{- if and (hasKey $oldTls "ca.crt") (hasKey $oldTls "tls.crt") (hasKey $oldTls "tls.key") }}
+  {{- range $key := list "ca.crt" "tls.crt" "tls.key" }}
+  {{ $key }}: {{ index $oldTls $key }}
+  {{- end }}
+{{- else }}
+  {{- $days := int $o.tls.validityDays }}
+  {{- $dns := list "localhost" $name (printf "%s.%s" $name $ns) (printf "%s.%s.svc" $name $ns) (printf "%s.%s.svc.%s" $name $ns $cd) (printf "%s-0.%s.%s.svc.%s" $name $name $ns $cd) }}
+  {{- $ca := genCA "Hinata OpenBao CA" $days }}
+  {{- $server := genSignedCert $name (list "127.0.0.1") $dns $days $ca }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ $server.Cert | b64enc }}
+  tls.key: {{ $server.Key | b64enc }}
+{{- end }}
+{{- end }}
+{{- if not $o.seal.existingSecret }}
+{{- $oldSeal := dict }}
+{{- with (lookup "v1" "Secret" $ns $sealName) }}
+{{- $oldSeal = .data | default dict }}
+{{- end }}
+---
+# The key OpenBao unseals itself with. Kept on uninstall: without it the data
+# in the OpenBao volume can't be read.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $sealName }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  unseal.key: {{ index $oldSeal "unseal.key" | default (randBytes 32) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Lets OpenBao check the server's ServiceAccount token with the TokenReview API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-tokenreview" $ns $name | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $ns }}
+---
+# Not-ready addresses are published so the init container can reach OpenBao
+# before it is initialised.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "hinata.selectorLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+  ports:
+    - name: https
+      port: 8200
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" . "component" "openbao") | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "hinata.selectorLabels" (dict "ctx" . "component" "openbao") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hinata.selectorLabels" (dict "ctx" . "component" "openbao") | nindent 8 }}
+        {{- with $o.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ printf "%s%s" $config (.Files.Get "files/openbao-init.sh") | sha256sum }}
+        {{- with $o.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "hinata.imagePullSecrets" . | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      # Mounted below by hand, for the TokenReview calls only.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      {{- with $o.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $o.podSecurityContext | nindent 8 }}
+      containers:
+        - name: openbao
+          image: {{ include "hinata.image" $o.image }}
+          imagePullPolicy: {{ $o.image.pullPolicy }}
+          command: ["bao", "server", "-config=/openbao/config/config.hcl"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: BAO_ADDR
+              value: https://127.0.0.1:8200
+            - name: BAO_CACERT
+              value: /openbao/tls/ca.crt
+          ports:
+            - name: https
+              containerPort: 8200
+          securityContext:
+            {{- toYaml $o.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $o.resources | nindent 12 }}
+          # Ready once initialised and unsealed.
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: https
+              scheme: HTTPS
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health?uninitcode=200&sealedcode=200
+              port: https
+              scheme: HTTPS
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            {{- include "hinata.openbao.mounts" . | nindent 12 }}
+            - name: data
+              mountPath: /openbao/file
+            - name: seal
+              mountPath: /openbao/seal
+              readOnly: true
+            - name: kube-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+        - name: init
+          image: {{ include "hinata.image" $o.image }}
+          imagePullPolicy: {{ $o.image.pullPolicy }}
+          command: ["sh", "/openbao/config/init.sh"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: HINATA_SIDECAR
+              value: "true"
+            - name: BAO_ADDR
+              value: https://127.0.0.1:8200
+            - name: BAO_CACERT
+              value: /openbao/tls/ca.crt
+            - name: HINATA_KEY_NAME
+              value: {{ $o.keyName | quote }}
+            - name: HINATA_SERVER_SA
+              value: {{ include "hinata.server.fullname" . | quote }}
+            - name: HINATA_NAMESPACE
+              value: {{ $ns | quote }}
+          securityContext:
+            {{- toYaml $o.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            {{- include "hinata.openbao.mounts" . | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: tls
+          secret:
+            secretName: {{ $tlsName }}
+            defaultMode: 0440
+        - name: seal
+          secret:
+            secretName: {{ $sealName }}
+            defaultMode: 0440
+        - name: kube-api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+      {{- with $o.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $o.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $o.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "hinata.selectorLabels" (dict "ctx" . "component" "openbao") | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $o.persistence.accessModes | nindent 10 }}
+        {{- with $o.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $o.persistence.size }}
+{{- end }}

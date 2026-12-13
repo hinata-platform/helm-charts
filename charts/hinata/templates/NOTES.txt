@@ -37,3 +37,21 @@ Keep a copy of the Secret {{ include "hinata.fullname" . }}
 Without seaweedfs-sse-kek no stored file can be read again.
 {{- end }}
 {{- end }}
+{{- if .Values.kms.openbao.enabled }}
+
+The master key lives in OpenBao ({{ include "hinata.openbao.fullname" . }}). At the first start
+OpenBao prints its recovery key once. Copy it now and keep it offline:
+
+  kubectl -n {{ .Release.Namespace }} logs {{ include "hinata.openbao.fullname" . }}-0 -c init
+{{- if not .Values.kms.openbao.seal.existingSecret }}
+
+OpenBao unseals itself with the key in the Secret {{ include "hinata.openbao.fullname" . }}-seal, which the
+chart generated. Whoever can read that Secret and the OpenBao volume can read the master
+key. Keep a copy outside the cluster, apart from your volume backups, and prefer your own
+Secret (kms.openbao.seal.existingSecret) in production.
+{{- end }}
+{{- else if not .Values.kms.external.address }}
+
+The master key comes from data-secret. We recommend a key service instead:
+kms.openbao.enabled=true runs OpenBao in the cluster, see "Encryption keys" in the README.
+{{- end }}

@@ -1,8 +1,8 @@
 apiVersion: v2
 name: hinata
-description: Self-hosted project management with Hinata. Installs the API server, the web app, a MongoDB replica set with TLS and X.509 sign-in, and SeaweedFS as encrypted file storage.
+description: Self-hosted project management with Hinata. Installs the API server, the web app, a MongoDB replica set with TLS and X.509 sign-in, SeaweedFS as encrypted file storage and, optionally, OpenBao as key service.
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "latest"
 kubeVersion: ">=1.27.0-0"
 home: https://hinata.ahmadre.com
@@ -40,6 +40,14 @@ annotations:
       image: docker.io/library/mongo:8.0
     - name: seaweedfs
       image: docker.io/chrislusf/seaweedfs:4.48
+    - name: openbao
+      image: quay.io/openbao/openbao:2.7.3
   artifacthub.io/changes: |
     - kind: added
-      description: First release with server, web app, MongoDB with TLS and X.509 sign-in, and SeaweedFS
+      description: OpenBao as optional key service for the master key (kms.openbao.enabled), with static seal, TLS and Kubernetes sign-in
+    - kind: added
+      description: Your own OpenBao or Vault-compatible Transit as key service (kms.external)
+    - kind: changed
+      description: With a key service a new install gets no data-secret; existing ones are kept and their data keys move to OpenBao
+    - kind: changed
+      description: NetworkPolicy also covers OpenBao
