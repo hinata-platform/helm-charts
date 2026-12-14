@@ -35,6 +35,65 @@ entries:
       artifacthub.io/prerelease: "false"
     apiVersion: v2
     appVersion: latest
+    created: "2026-12-14T00:29:40.853673344Z"
+    description: Self-hosted project management with Hinata. Installs the API server,
+      the web app, a MongoDB replica set with TLS and X.509 sign-in, SeaweedFS as
+      encrypted file storage and, optionally, OpenBao as key service.
+    digest: a4a05e2868baa4723fcb1529c2b44fb5a89248fa9447282109303eda3afbfab4
+    home: https://hinata.ahmadre.com
+    icon: https://hinata.ahmadre.com/assets/favicon.svg
+    keywords:
+    - hinata
+    - project-management
+    - self-hosted
+    - time-tracking
+    kubeVersion: '>=1.27.0-0'
+    maintainers:
+    - name: Rebar Ahmad
+      url: https://github.com/Ahmadre
+    name: hinata
+    sources:
+    - https://github.com/hinata-platform/helm-charts
+    - https://github.com/hinata-platform/hinata-server
+    - https://github.com/hinata-platform/hinata-app
+    type: application
+    urls:
+    - https://github.com/hinata-platform/helm-charts/releases/download/hinata-0.4.0/hinata-0.4.0.tgz
+    version: 0.4.0
+  - annotations:
+      artifacthub.io/changes: |
+        - kind: added
+          description: OpenBao as optional key service for the master key (kms.openbao.enabled), with static seal, TLS and Kubernetes sign-in
+        - kind: added
+          description: Your own OpenBao or Vault-compatible Transit as key service (kms.external)
+        - kind: changed
+          description: With a key service a new install gets no data-secret; existing ones are kept and their data keys move to OpenBao
+        - kind: changed
+          description: NetworkPolicy also covers OpenBao
+      artifacthub.io/images: |
+        - name: hinata-server
+          image: ghcr.io/hinata-platform/hinata-server:latest
+        - name: hinata-app
+          image: ghcr.io/hinata-platform/hinata-app:latest
+        - name: mongo
+          image: docker.io/library/mongo:8.0
+        - name: seaweedfs
+          image: docker.io/chrislusf/seaweedfs:4.48
+        - name: openbao
+          image: quay.io/openbao/openbao:2.7.3
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Documentation
+          url: https://hinata.ahmadre.com/en/kubernetes.html
+        - name: Chart source
+          url: https://github.com/hinata-platform/helm-charts
+        - name: Hinata server
+          url: https://github.com/hinata-platform/hinata-server
+        - name: Hinata app
+          url: https://github.com/hinata-platform/hinata-app
+      artifacthub.io/prerelease: "false"
+    apiVersion: v2
+    appVersion: latest
     created: "2026-12-13T23:26:49.815368129Z"
     description: Self-hosted project management with Hinata. Installs the API server,
       the web app, a MongoDB replica set with TLS and X.509 sign-in, SeaweedFS as
@@ -162,4 +221,4 @@ entries:
     urls:
     - https://github.com/hinata-platform/helm-charts/releases/download/hinata-0.1.0/hinata-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-13T23:26:49.815380447Z"
+generated: "2026-12-14T00:29:40.853692039Z"
