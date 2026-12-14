@@ -91,7 +91,7 @@ kubectl -n hinata get secret hinata hinata-mongodb-tls -o yaml > hinata-secrets.
 ```
 
 Without `seaweedfs-sse-kek` no file stored in SeaweedFS can be read again, and without
-`data-secret` and `git-token-secret` the server can't read the secrets it stored in MongoDB. Back up the volumes as
+`data-secret` (or the key in your key service) the server can't read the secrets it stored in MongoDB. Back up the volumes as
 well, for example with Velero, or with `mongodump` and an S3 copy of the bucket.
 
 ## Encryption
@@ -99,7 +99,7 @@ well, for example with Velero, or with `mongodump` and an S3 copy of the bucket.
 | What | How |
 | --- | --- |
 | Server to MongoDB | TLS with certificates from a CA the chart creates (RSA 2048, valid for `mongodb.tls.validityDays`, 3650 days by default). The server signs in with its client certificate (X.509), MongoDB accepts nothing without TLS. To replace the certificates, delete the Secret `<release>-mongodb-tls` and run `helm upgrade`, or bring your own with `mongodb.tls.existingSecret`. |
-| Secrets in MongoDB | 2FA secrets, SMTP, IMAP, SSO, LDAP and Git provider passwords, mailbox passwords and the push gateway secret are stored with AES-256-GCM under data keys, and the data keys under a master key: `data-secret`, or a key in OpenBao (see Key service). Git tokens and webhook secrets use AES-256-GCM under `git-token-secret`. Values stored before the key was set are encrypted at the next start. |
+| Secrets in MongoDB | 2FA secrets, SMTP, IMAP, SSO, LDAP and Git provider passwords, Git tokens and webhook secrets, mailbox passwords and the push gateway secret are stored with AES-256-GCM under data keys, and the data keys under a master key: `data-secret`, or a key in OpenBao (see Key service). |
 | Passwords | Argon2id (RFC 9106: 64 MiB, 3 passes, 4 lanes). Older BCrypt hashes are replaced at the next sign-in. |
 | Files | SeaweedFS stores every object with SSE-S3 under `seaweedfs-sse-kek`. For an external S3 store set `storage.s3.sse`. |
 | Traffic from outside | TLS ends at your ingress, which the chart doesn't configure. We recommend TLS 1.3 only, with the hybrid post-quantum key exchange `X25519MLKEM768` first where your ingress supports it. |
@@ -184,7 +184,6 @@ With `kms.openbao.enabled` do the same for OpenBao's certificate and unseal key
 | `mongo-tls-password` | Random string, password of the in-pod keystores |
 | `ics-secret` | Optional. Base64 of 32 random bytes, turns on calendar subscriptions |
 | `data-secret` | Base64 of 32 random bytes (`openssl rand -base64 32`), master key for the secrets the server stores in MongoDB. Not needed with a key service (kms) |
-| `git-token-secret` | Optional. Random string, at least 32 characters; without it Git repositories can't be connected |
 | `s3-access-key`, `s3-secret-key` | Keys of Hinata's S3 identity |
 | `seaweedfs-admin-access-key`, `seaweedfs-admin-secret-key` | Only with SeaweedFS. Admin identity |
 | `seaweedfs-sse-kek` | Only with SeaweedFS. 64 hex characters (`openssl rand -hex 32`) |
@@ -252,7 +251,6 @@ brings the newest images.
 | `secrets.smtpPassword` | `""` | Password of the SMTP account. |
 | `secrets.setupAdminPassword` | `""` | Password of the first administrator with `server.setup.autoComplete`. |
 | `secrets.dataSecret` | generated without kms | Master key for secrets stored in MongoDB, see Encryption. |
-| `secrets.gitTokenSecret` | generated | Key for stored Git tokens, see Encryption. |
 | `server.image.tag` / `.digest` | `latest` / `""` | Server image. |
 | `server.trustedProxies` | `""` | CIDR list of your ingress or load balancer. |
 | `server.corsAllowedOrigins` | `appUrl` | Allowed browser origins. |
