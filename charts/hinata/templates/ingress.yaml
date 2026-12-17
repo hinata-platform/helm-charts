@@ -1,6 +1,9 @@
 {{- if .Values.ingress.enabled }}
 {{- $i := .Values.ingress }}
-{{- $targets := list (dict "component" "server" "url" .Values.serverUrl "service" (include "hinata.server.fullname" .) "port" .Values.server.service.port "secret" (default (printf "%s-server-tls" .Release.Name) $i.tls.serverSecretName)) }}
+{{- $targets := list }}
+{{- if .Values.server.enabled }}
+{{- $targets = append $targets (dict "component" "server" "url" .Values.serverUrl "service" (include "hinata.server.fullname" .) "port" .Values.server.service.port "secret" (default (printf "%s-server-tls" .Release.Name) $i.tls.serverSecretName)) }}
+{{- end }}
 {{- if .Values.app.enabled }}
 {{- $targets = append $targets (dict "component" "app" "url" .Values.appUrl "service" (include "hinata.app.fullname" .) "port" .Values.app.service.port "secret" (default (printf "%s-app-tls" .Release.Name) $i.tls.appSecretName)) }}
 {{- end }}

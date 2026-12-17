@@ -1,0 +1,55 @@
+# Server and web app for Argo CD: no generated Secrets, images as strings,
+# Traefik IngressRoute, data services in another namespace.
+fullnameOverride: hinata
+serverUrl: https://api.example.test
+appUrl: https://app.example.test
+secrets:
+  generate: false
+  existingSecret: hinata-server
+server:
+  image: registry.example.test/hinata-platform/hinata-server@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  profiles: prod,demo
+  trustedProxies: 10.42.0.0/16
+  envFrom:
+    - secretRef:
+        name: hinata-extra
+  hostAliases:
+    - ip: 10.43.0.10
+      hostnames: [api.example.test]
+app:
+  image: registry.example.test/hinata-platform/hinata-app@sha256:2222222222222222222222222222222222222222222222222222222222222222
+  containerPort: 8080
+  hostAliases:
+    - ip: 10.43.0.10
+      hostnames: [api.example.test]
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+ingressRoute:
+  enabled: true
+  tls:
+    certResolver: le
+mongodb:
+  enabled: false
+  external:
+    uri: mongodb://hinata-mongodb-0.hinata-mongodb.data.svc.cluster.local:27017/hinata?replicaSet=rs0&tls=true&authMechanism=MONGODB-X509&authSource=$external
+    tls:
+      existingSecret: hinata-mongodb-client
+seaweedfs:
+  enabled: false
+storage:
+  s3:
+    endpoint: http://hinata-seaweedfs.data.svc.cluster.local:8333
+    sse: AES256
+kms:
+  provider: local
+tests:
+  enabled: false

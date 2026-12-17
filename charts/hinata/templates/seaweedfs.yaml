@@ -62,7 +62,7 @@ spec:
       containers:
         - name: seaweedfs
           image: {{ include "hinata.image" $w.image }}
-          imagePullPolicy: {{ $w.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $w.image }}
           command: ["/bin/sh", "/opt/hinata/run.sh"]
           env:
             - name: HINATA_S3_BUCKET

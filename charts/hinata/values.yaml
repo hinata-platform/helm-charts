@@ -25,6 +25,13 @@ imagePullSecrets: []
 clusterDomain: cluster.local
 
 secrets:
+  # -- Let the chart create its Secrets (this one, the MongoDB certificates
+  # and, with kms.openbao, OpenBao's keys) and keep them across upgrades by
+  # reading them back from the cluster. Set to false when a tool renders the
+  # chart without cluster access (Argo CD, Flux): then the chart creates no
+  # Secret at all and stops when one of the existingSecret values it needs is
+  # missing. See GitOps in the README.
+  generate: true
   # -- Name of a Secret you manage yourself (for example with Sealed Secrets or
   # External Secrets). The chart then creates no Secret of its own. See the
   # README for the keys it must hold.
@@ -51,6 +58,13 @@ secrets:
   azureConnectionString: ""
 
 server:
+  # -- Run the API server. Set to false for a release that only runs the data
+  # services (MongoDB, SeaweedFS), for example in a namespace of their own.
+  enabled: true
+
+  # -- Image as a map, or as one string such as
+  # ghcr.io/hinata-platform/hinata-server@sha256:... (pulled IfNotPresent).
+  # The same holds for every image in this file.
   image:
     repository: ghcr.io/hinata-platform/hinata-server
     # -- Image tag. Set digest to pin an exact build.
@@ -58,6 +72,9 @@ server:
     # -- Image digest, for example sha256:abc... Takes precedence over tag.
     digest: ""
     pullPolicy: Always
+
+  # -- Spring profiles of the server, comma separated.
+  profiles: prod
 
   # -- Addresses of your ingress controller or load balancer, as CIDR list
   # (for example 10.42.0.0/16). Only requests from there may set
@@ -103,6 +120,21 @@ server:
   # -- More environment variables in the full Kubernetes form (valueFrom and so on).
   extraEnv: []
 
+  # -- Environment variables from whole Secrets or ConfigMaps, for example
+  # [{secretRef: {name: hinata-env}}]. Variables the chart sets win.
+  envFrom: []
+
+  # -- Extra entries for /etc/hosts, for example to reach the own public
+  # address through the ingress controller inside the cluster.
+  hostAliases: []
+
+  serviceAccount:
+    # -- Create the ServiceAccount the server signs in to the key service with
+    # (only used with kms). Set to false to use an existing one.
+    create: true
+    # -- Its name. Defaults to <fullname>-server.
+    name: ""
+
   service:
     type: ClusterIP
     port: 80
@@ -112,7 +144,17 @@ server:
       cpu: 100m
       memory: 768Mi
     limits:
+      cpu: "2"
       memory: 2Gi
+
+  # -- Resources of the init containers (keystores, waiting for OpenBao).
+  initResources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
   podAnnotations: {}
   podLabels: {}
@@ -149,6 +191,13 @@ app:
   # connect screen, where people enter a server address themselves.
   defaultServer: ""
 
+  # -- Port nginx listens on in the image: 80 for hinata-app, 8080 for an
+  # unprivileged build (see the README).
+  containerPort: 80
+
+  # -- Extra entries for /etc/hosts, see server.hostAliases.
+  hostAliases: []
+
   service:
     type: ClusterIP
     port: 80
@@ -158,6 +207,7 @@ app:
       cpu: 10m
       memory: 32Mi
     limits:
+      cpu: 500m
       memory: 128Mi
 
   podAnnotations: {}
@@ -197,6 +247,23 @@ ingress:
     # -- Secret with the certificate for the web app host. Defaults to <release>-app-tls.
     appSecretName: ""
 
+ingressRoute:
+  # -- Create Traefik IngressRoute objects (traefik.io/v1alpha1) for the server
+  # and the web app instead of Ingress objects. The hosts come from serverUrl
+  # and appUrl.
+  enabled: false
+  entryPoints: ["websecure"]
+  # -- Middlewares for both routes, for example [{name: limits, namespace: traefik}].
+  middlewares: []
+  annotations: {}
+  tls:
+    enabled: true
+    # -- Traefik certificate resolver, for example le for Let's Encrypt.
+    certResolver: ""
+    # -- Or a Secret with the certificate. Without both Traefik uses its
+    # default certificate.
+    secretName: ""
+
 mongodb:
   # -- Run MongoDB in the cluster. Set to false to use your own MongoDB (see external).
   enabled: true
@@ -235,6 +302,7 @@ mongodb:
       cpu: 50m
       memory: 512Mi
     limits:
+      cpu: "2"
       memory: 3Gi
 
   podAnnotations: {}
@@ -268,6 +336,11 @@ mongodb:
       enabled: true
       # -- Secret with ca.crt, client.crt and client.key for your MongoDB.
       existingSecret: ""
+      # -- Or a Secret with ready-made PKCS#12 stores: hinata-app.p12 (client
+      # certificate) and truststore.p12 (CA). Their passwords then come from
+      # server.envFrom or server.extraEnv (HINATA_MONGO_TLS_KEYSTORE_PASSWORD,
+      # HINATA_MONGO_TLS_TRUSTSTORE_PASSWORD).
+      keystoreSecret: ""
 
 storage:
   # -- s3 or azure.
@@ -307,6 +380,7 @@ seaweedfs:
       cpu: 50m
       memory: 256Mi
     limits:
+      cpu: "1"
       memory: 2Gi
 
   podAnnotations: {}
@@ -377,6 +451,7 @@ kms:
         cpu: 20m
         memory: 64Mi
       limits:
+        cpu: 500m
         memory: 256Mi
 
     podAnnotations: {}
@@ -419,6 +494,8 @@ kms:
     tokenSecret: ""
 
 tests:
+  # -- Add the helm test pod. Turn it off where only your own images may run.
+  enabled: true
   # -- Image for helm test. It only needs curl.
   image:
     repository: docker.io/curlimages/curl

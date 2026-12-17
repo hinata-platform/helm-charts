@@ -1,0 +1,52 @@
+{{- if .Values.ingressRoute.enabled }}
+{{- $r := .Values.ingressRoute }}
+{{- $targets := list }}
+{{- if .Values.server.enabled }}
+{{- $targets = append $targets (dict "component" "server" "url" .Values.serverUrl "service" (include "hinata.server.fullname" .) "port" .Values.server.service.port) }}
+{{- end }}
+{{- if .Values.app.enabled }}
+{{- $targets = append $targets (dict "component" "app" "url" .Values.appUrl "service" (include "hinata.app.fullname" .) "port" .Values.app.service.port) }}
+{{- end }}
+{{- range $t := $targets }}
+{{- $host := include "hinata.host" $t.url }}
+---
+# Traefik route for {{ $host }}, for clusters where Traefik reads only its own CRDs.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $t.service }}
+  labels:
+    {{- include "hinata.componentLabels" (dict "ctx" $ "component" $t.component) | nindent 4 }}
+  {{- with $r.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  entryPoints:
+    {{- toYaml $r.entryPoints | nindent 4 }}
+  routes:
+    - match: Host(`{{ $host }}`)
+      kind: Rule
+      {{- with $r.middlewares }}
+      middlewares:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      services:
+        - name: {{ $t.service }}
+          port: {{ $t.port }}
+  {{- if $r.tls.enabled }}
+  {{- if or $r.tls.certResolver $r.tls.secretName }}
+  tls:
+    {{- with $r.tls.certResolver }}
+    certResolver: {{ . }}
+    {{- end }}
+    {{- with $r.tls.secretName }}
+    secretName: {{ . }}
+    {{- end }}
+  {{- else }}
+  # Traefik's default certificate.
+  tls: {}
+  {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

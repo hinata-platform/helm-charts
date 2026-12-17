@@ -162,16 +162,21 @@ cosign verify ghcr.io/hinata-platform/charts/hinata:<version> \
 
 The chart keeps generated values by reading the existing Secret from the cluster during an
 install or upgrade. Tools that render the chart without cluster access, like Argo CD, can't do
-that and would make new keys on every sync. With them, create the two Secrets yourself (for
-example with Sealed Secrets or External Secrets) and point the chart at them:
+that and would make new keys on every sync. With them, turn generating off, create the Secrets
+yourself (for example with Sealed Secrets, External Secrets or a script) and point the chart at
+them:
 
 ```yaml
 secrets:
+  generate: false
   existingSecret: hinata-secrets
 mongodb:
   tls:
     existingSecret: hinata-mongodb-tls
 ```
+
+With `secrets.generate: false` the chart never creates a Secret and stops with a clear message
+when one it needs is missing, so a forgotten value can't turn into fresh random keys.
 
 With `kms.openbao.enabled` do the same for OpenBao's certificate and unseal key
 (`kms.openbao.tls.existingSecret`, `kms.openbao.seal.existingSecret`).
@@ -195,6 +200,85 @@ With `kms.openbao.enabled` do the same for OpenBao's certificate and unseal key
 `client.crt` and `client.key` (client certificate of the server), `keyfile` (6 to 1024 base64
 characters) and `root-password`. If the subject of your client certificate isn't
 `CN=hinata-app`, set `mongodb.tls.clientSubject` to it in RFC 2253 form.
+
+### Data services in a release of their own
+
+To keep MongoDB and SeaweedFS apart from the server, for example in a namespace with stricter
+network rules or in an Argo CD Application that never prunes, install the chart twice:
+
+```yaml
+# Release "hinata-data" in the namespace hinata-data: only the data services
+server:
+  enabled: false
+app:
+  enabled: false
+secrets:
+  generate: false
+  existingSecret: hinata-data
+mongodb:
+  tls:
+    existingSecret: hinata-mongodb-tls
+    clientSubject: "CN=hinata-server"
+```
+
+```yaml
+# Release "hinata" in the namespace hinata: server and web app
+serverUrl: https://api.example.com
+appUrl: https://hinata.example.com
+secrets:
+  generate: false
+  existingSecret: hinata-server
+mongodb:
+  enabled: false
+  external:
+    uri: mongodb://hinata-mongodb-0.hinata-mongodb.hinata-data.svc.cluster.local:27017/hinata?replicaSet=rs0&tls=true&authMechanism=MONGODB-X509&authSource=$external
+    tls:
+      existingSecret: hinata-mongodb-client   # ca.crt, client.crt, client.key
+seaweedfs:
+  enabled: false
+storage:
+  s3:
+    endpoint: http://hinata-seaweedfs.hinata-data.svc.cluster.local:8333
+    sse: AES256
+```
+
+Set `fullnameOverride` in both so the object names don't depend on the release names. The
+server's `s3-access-key` and `s3-secret-key` must match the ones in the data release's Secret.
+
+### Traefik IngressRoute
+
+If your Traefik only reads its own CRDs, use IngressRoute objects instead of Ingress objects:
+
+```yaml
+ingressRoute:
+  enabled: true
+  entryPoints: [websecure]
+  tls:
+    certResolver: le
+```
+
+### Unprivileged web app image
+
+An unprivileged nginx build of the web app (port 8080, user 101, read-only root filesystem)
+runs under the Pod Security Standard `restricted` with these values:
+
+```yaml
+app:
+  containerPort: 8080
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+```
+
+The chart always mounts `/tmp` as an `emptyDir`, where that image writes its runtime config.
 
 ## Your own MongoDB or object storage
 
@@ -241,17 +325,30 @@ app:
 `helm upgrade` with a new chart version or `kubectl rollout restart deployment/hinata-server`
 brings the newest images.
 
+Every image also takes one string, which suits tools that update an `image:` line in place:
+
+```yaml
+server:
+  image: registry.example.com/hinata-platform/hinata-server@sha256:...
+```
+
+A string image is pulled `IfNotPresent`. Helm logs a notice that it can't merge a string into
+the default map; that is expected.
+
 ## Values
 
 | Value | Default | Description |
 | --- | --- | --- |
 | `serverUrl` | `""` | Public address of the API server. Required. |
 | `appUrl` | `""` | Public address of the web app. |
+| `secrets.generate` | `true` | `false` for GitOps: no Secret from the chart, see GitOps. |
 | `secrets.existingSecret` | `""` | Use your own Secret, see GitOps. |
 | `secrets.smtpPassword` | `""` | Password of the SMTP account. |
 | `secrets.setupAdminPassword` | `""` | Password of the first administrator with `server.setup.autoComplete`. |
 | `secrets.dataSecret` | generated without kms | Master key for secrets stored in MongoDB, see Encryption. |
-| `server.image.tag` / `.digest` | `latest` / `""` | Server image. |
+| `server.enabled` | `true` | Run the API server. |
+| `server.image` | `latest` | Server image, as map (`repository`, `tag`, `digest`, `pullPolicy`) or one string. |
+| `server.profiles` | `prod` | Spring profiles. |
 | `server.trustedProxies` | `""` | CIDR list of your ingress or load balancer. |
 | `server.corsAllowedOrigins` | `appUrl` | Allowed browser origins. |
 | `server.webBaseUrl` | `appUrl` | Address of the web app in mail links. |
@@ -260,14 +357,23 @@ brings the newest images.
 | `server.setup.*` | | Create the organization and first administrator at the first start. |
 | `server.env` | `{}` | More settings from the configuration reference, as `NAME: value`. |
 | `server.extraEnv` | `[]` | More environment variables in Kubernetes form. |
-| `server.resources` | 768Mi request, 2Gi limit | |
+| `server.envFrom` | `[]` | Environment variables from whole Secrets or ConfigMaps. |
+| `server.hostAliases` / `app.hostAliases` | `[]` | Extra `/etc/hosts` entries. |
+| `server.serviceAccount.create` / `.name` | `true` / `<fullname>-server` | ServiceAccount for the key service sign-in. |
+| `server.resources` | 768Mi request, 2 CPU and 2Gi limit | |
+| `server.initResources` | 500m CPU and 256Mi limit | Init containers of the server. |
 | `app.enabled` | `true` | Serve the web app. |
 | `app.defaultServer` | `serverUrl` | Server the web app connects to. |
+| `app.containerPort` | `80` | `8080` for an unprivileged build. |
 | `ingress.enabled` | `false` | Create Ingress objects for `serverUrl` and `appUrl`. |
 | `ingress.className` | `""` | Ingress class. |
 | `ingress.annotations` | `{}` | For example a cert-manager issuer. |
 | `ingress.tls.enabled` | `true` | TLS section per host. |
 | `ingress.tls.serverSecretName` / `appSecretName` | `<release>-server-tls` / `<release>-app-tls` | Certificate Secrets. |
+| `ingressRoute.enabled` | `false` | Create Traefik IngressRoute objects instead of Ingress objects. |
+| `ingressRoute.entryPoints` | `[websecure]` | |
+| `ingressRoute.middlewares` | `[]` | Traefik middlewares for both routes. |
+| `ingressRoute.tls.certResolver` / `.secretName` | `""` | Certificate resolver or Secret. |
 | `mongodb.enabled` | `true` | Run MongoDB in the cluster. |
 | `mongodb.persistence.size` | `20Gi` | |
 | `mongodb.persistence.storageClass` | `""` | |
@@ -276,6 +382,7 @@ brings the newest images.
 | `mongodb.external.uri` | `""` | Connection string when `mongodb.enabled=false`. |
 | `mongodb.external.tls.enabled` | `true` | X.509 sign-in at your own MongoDB. |
 | `mongodb.external.tls.existingSecret` | `""` | `ca.crt`, `client.crt`, `client.key`. |
+| `mongodb.external.tls.keystoreSecret` | `""` | Or `hinata-app.p12` and `truststore.p12`; passwords from `server.envFrom`. |
 | `storage.provider` | `s3` | `s3` or `azure`. |
 | `storage.s3.*` | | Endpoint, bucket, region, addressing style and SSE of an external S3 store. |
 | `seaweedfs.enabled` | `true` | Run SeaweedFS in the cluster. |
@@ -294,6 +401,7 @@ brings the newest images.
 | `kms.external.role` / `authMount` | `hinata-server` / `kubernetes` | Kubernetes sign-in. |
 | `kms.external.tokenSecret` | `""` | Secret with `token`, for `auth=token`. |
 | `networkPolicy.enabled` | `false` | Restrict access to MongoDB, SeaweedFS and OpenBao. |
+| `tests.enabled` | `true` | Add the `helm test` pod. |
 | `imagePullSecrets` | `[]` | For a registry mirror. |
 | `clusterDomain` | `cluster.local` | |
 

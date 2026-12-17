@@ -68,7 +68,7 @@ spec:
       containers:
         - name: mongodb
           image: {{ include "hinata.image" $m.image }}
-          imagePullPolicy: {{ $m.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $m.image }}
           command: ["bash", "/opt/hinata/run.sh"]
           env:
             - name: HOME
