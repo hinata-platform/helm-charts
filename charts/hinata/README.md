@@ -276,6 +276,7 @@ app:
     readOnlyRootFilesystem: true
     capabilities:
       drop: ["ALL"]
+      add: null   # removes the default capabilities of the root image
 ```
 
 The chart always mounts `/tmp` as an `emptyDir`, where that image writes its runtime config.

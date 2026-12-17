@@ -33,6 +33,7 @@ app:
     readOnlyRootFilesystem: true
     capabilities:
       drop: ["ALL"]
+      add: null
 ingressRoute:
   enabled: true
   tls:

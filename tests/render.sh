@@ -18,6 +18,12 @@ check_common() {
   bad=$(yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec | (.containers + (.initContainers // []))[]
     | select((.resources.limits.cpu == null) or (.resources.limits.memory == null) or (.securityContext.readOnlyRootFilesystem != true)) | .name] | join(",")' "$out")
   [ -z "$bad" ] || fail "$case: containers without limits or read-only root: $bad"
+  # Pod Security Standard restricted: no added capabilities, non-root pods
+  bad=$(yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec | (.containers + (.initContainers // []))[]
+    | select(((.securityContext.capabilities.add // []) | length) > 0 or .securityContext.allowPrivilegeEscalation != false) | .name] | join(",")' "$out")
+  [ -z "$bad" ] || fail "$case: containers that break the restricted profile: $bad"
+  bad=$(yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet") | select(.spec.template.spec.securityContext.runAsNonRoot != true) | .metadata.name] | join(",")' "$out")
+  [ -z "$bad" ] || fail "$case: pods without runAsNonRoot: $bad"
   bad=$(yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec | (.containers + (.initContainers // []))[]
     | select(.image | test("^registry.example.test/hinata-platform/[a-z-]+@sha256:[0-9a-f]{64}$") | not) | .image] | join(",")' "$out")
   [ -z "$bad" ] || fail "$case: unexpected images: $bad"
