@@ -149,7 +149,7 @@ spec:
       containers:
         - name: openbao
           image: {{ include "hinata.image" $o.image }}
-          imagePullPolicy: {{ $o.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $o.image }}
           command: ["bao", "server", "-config=/openbao/config/config.hcl"]
           env:
             - name: HOME
@@ -191,7 +191,7 @@ spec:
               readOnly: true
         - name: init
           image: {{ include "hinata.image" $o.image }}
-          imagePullPolicy: {{ $o.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $o.image }}
           command: ["sh", "/openbao/config/init.sh"]
           env:
             - name: HOME
@@ -205,7 +205,7 @@ spec:
             - name: HINATA_KEY_NAME
               value: {{ $o.keyName | quote }}
             - name: HINATA_SERVER_SA
-              value: {{ include "hinata.server.fullname" . | quote }}
+              value: {{ include "hinata.server.serviceAccountName" . | quote }}
             - name: HINATA_NAMESPACE
               value: {{ $ns | quote }}
           securityContext:
@@ -215,6 +215,7 @@ spec:
               cpu: 5m
               memory: 16Mi
             limits:
+              cpu: 100m
               memory: 64Mi
           volumeMounts:
             {{- include "hinata.openbao.mounts" . | nindent 12 }}

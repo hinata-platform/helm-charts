@@ -37,6 +37,11 @@ jobs:
           fi
           grep -q "serverUrl is required" err.txt
 
+      # Cases a GitOps tool renders without cluster access (tests/render): no
+      # Secret from the chart, images as given, limits on every container.
+      - name: Render the GitOps cases
+        run: bash tests/render.sh
+
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
 
       # Installs the chart once per file in charts/hinata/ci, waits until every

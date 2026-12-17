@@ -1,3 +1,4 @@
+{{- if and .Values.tests.enabled .Values.server.enabled }}
 {{- $server := include "hinata.server.fullname" . }}
 # helm test: the server is ready (that includes its MongoDB connection), its
 # overall health is UP, and the web app answers.
@@ -22,7 +23,7 @@ spec:
   containers:
     - name: health
       image: {{ include "hinata.image" .Values.tests.image }}
-      imagePullPolicy: {{ .Values.tests.image.pullPolicy }}
+      imagePullPolicy: {{ include "hinata.imagePullPolicy" .Values.tests.image }}
       command: ["sh", "-c"]
       args:
         - |
@@ -42,3 +43,4 @@ spec:
         allowPrivilegeEscalation: false
         capabilities:
           drop: ["ALL"]
+{{- end }}

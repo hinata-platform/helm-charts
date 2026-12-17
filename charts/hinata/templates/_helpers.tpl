@@ -45,12 +45,27 @@ app.kubernetes.io/component: {{ .component }}
 app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
-{{/* Image reference. Call with an image block from the values. */}}
+{{/*
+Image reference. Call with an image value from the values: either one string
+(registry/name@sha256:... or registry/name:tag) or a map with repository, tag,
+digest and pullPolicy.
+*/}}
 {{- define "hinata.image" -}}
-{{- if .digest }}
+{{- if kindIs "string" . }}
+{{- . }}
+{{- else if .digest }}
 {{- printf "%s@%s" .repository .digest }}
 {{- else }}
 {{- printf "%s:%s" .repository (toString .tag) }}
+{{- end }}
+{{- end }}
+
+{{/* Pull policy of an image value: the map's pullPolicy, IfNotPresent for a string. */}}
+{{- define "hinata.imagePullPolicy" -}}
+{{- if kindIs "string" . }}
+{{- "IfNotPresent" }}
+{{- else }}
+{{- .pullPolicy | default "IfNotPresent" }}
 {{- end }}
 {{- end }}
 
@@ -67,6 +82,11 @@ imagePullSecrets:
 {{- define "hinata.mongodb.fullname" -}}{{ include "hinata.fullname" . }}-mongodb{{- end }}
 {{- define "hinata.seaweedfs.fullname" -}}{{ include "hinata.fullname" . }}-seaweedfs{{- end }}
 {{- define "hinata.openbao.fullname" -}}{{ include "hinata.fullname" . }}-openbao{{- end }}
+
+{{/* ServiceAccount of the server, used for the sign-in at the key service. */}}
+{{- define "hinata.server.serviceAccountName" -}}
+{{- default (include "hinata.server.fullname" .) .Values.server.serviceAccount.name }}
+{{- end }}
 
 {{/* Address of the key service: the bundled OpenBao or kms.external.address. Empty without one. */}}
 {{- define "hinata.kms.address" -}}
@@ -122,6 +142,13 @@ imagePullSecrets:
 {{- if or .Values.mongodb.enabled .Values.mongodb.external.tls.enabled }}true{{- end }}
 {{- end }}
 
+{{/* Whether the server gets ready-made PKCS#12 stores instead of building them from PEM files. */}}
+{{- define "hinata.mongodb.keystoreSecret" -}}
+{{- if and (not .Values.mongodb.enabled) .Values.mongodb.external.tls.enabled }}
+{{- .Values.mongodb.external.tls.keystoreSecret }}
+{{- end }}
+{{- end }}
+
 {{/* DNS name of the first (and only) MongoDB member. */}}
 {{- define "hinata.mongodb.host" -}}
 {{- $svc := include "hinata.mongodb.fullname" . }}
@@ -166,22 +193,36 @@ value already stored in the cluster, else a freshly generated one. Call with
 
 {{/* Stops with a clear message when required values are missing. */}}
 {{- define "hinata.validate" -}}
-{{- if not .Values.serverUrl }}
+{{- if and (or .Values.server.enabled .Values.app.enabled) (not .Values.serverUrl) }}
 {{- fail "serverUrl is required, for example --set serverUrl=https://api.example.com" }}
 {{- end }}
-{{- if not (regexMatch "^https?://[^/]+$" (trimSuffix "/" .Values.serverUrl)) }}
+{{- if and .Values.serverUrl (not (regexMatch "^https?://[^/]+$" (trimSuffix "/" .Values.serverUrl))) }}
 {{- fail "serverUrl must be an address like https://api.example.com, without a path" }}
 {{- end }}
 {{- if and .Values.appUrl (not (regexMatch "^https?://[^/]+$" (trimSuffix "/" .Values.appUrl))) }}
 {{- fail "appUrl must be an address like https://hinata.example.com, without a path" }}
 {{- end }}
-{{- if and .Values.ingress.enabled .Values.app.enabled (not .Values.appUrl) }}
-{{- fail "appUrl is required for the web app Ingress, or set app.enabled=false" }}
+{{- if and .Values.ingress.enabled .Values.ingressRoute.enabled }}
+{{- fail "set either ingress.enabled or ingressRoute.enabled, not both" }}
+{{- end }}
+{{- if and (or .Values.ingress.enabled .Values.ingressRoute.enabled) .Values.app.enabled (not .Values.appUrl) }}
+{{- fail "appUrl is required for the web app route, or set app.enabled=false" }}
+{{- end }}
+{{- if not .Values.secrets.generate }}
+{{- if and (or .Values.server.enabled .Values.seaweedfs.enabled) (not .Values.secrets.existingSecret) }}
+{{- fail "secrets.existingSecret is required with secrets.generate=false" }}
+{{- end }}
+{{- if and .Values.mongodb.enabled (not .Values.mongodb.tls.existingSecret) }}
+{{- fail "mongodb.tls.existingSecret is required with secrets.generate=false" }}
+{{- end }}
+{{- if and .Values.kms.openbao.enabled (not (and .Values.kms.openbao.seal.existingSecret .Values.kms.openbao.tls.existingSecret)) }}
+{{- fail "kms.openbao.seal.existingSecret and kms.openbao.tls.existingSecret are required with secrets.generate=false" }}
+{{- end }}
 {{- end }}
 {{- if not (has .Values.storage.provider (list "s3" "azure")) }}
 {{- fail "storage.provider must be s3 or azure" }}
 {{- end }}
-{{- if and (eq .Values.storage.provider "s3") (not .Values.seaweedfs.enabled) (not .Values.storage.s3.endpoint) }}
+{{- if and .Values.server.enabled (eq .Values.storage.provider "s3") (not .Values.seaweedfs.enabled) (not .Values.storage.s3.endpoint) }}
 {{- fail "storage.s3.endpoint is required when seaweedfs.enabled is false" }}
 {{- end }}
 {{- if not (has .Values.kms.provider (list "" "local" "openbao")) }}
@@ -202,8 +243,8 @@ value already stored in the cluster, else a freshly generated one. Call with
 {{- if and .Values.kms.external.address (eq .Values.kms.external.auth "token") (not .Values.kms.external.tokenSecret) }}
 {{- fail "kms.external.tokenSecret is required with kms.external.auth=token" }}
 {{- end }}
-{{- if and (not .Values.mongodb.enabled) .Values.mongodb.external.tls.enabled (not .Values.mongodb.external.tls.existingSecret) }}
-{{- fail "mongodb.external.tls.existingSecret is required for an external MongoDB with X.509 sign-in" }}
+{{- if and .Values.server.enabled (not .Values.mongodb.enabled) .Values.mongodb.external.tls.enabled (not .Values.mongodb.external.tls.existingSecret) (not .Values.mongodb.external.tls.keystoreSecret) }}
+{{- fail "mongodb.external.tls.existingSecret or keystoreSecret is required for an external MongoDB with X.509 sign-in" }}
 {{- end }}
 {{- end }}
 

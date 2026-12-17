@@ -1,0 +1,18 @@
+# Data services only (MongoDB, SeaweedFS), for a namespace of their own.
+fullnameOverride: hinata
+server:
+  enabled: false
+app:
+  enabled: false
+secrets:
+  generate: false
+  existingSecret: hinata-data
+mongodb:
+  image: registry.example.test/hinata-platform/mongo@sha256:3333333333333333333333333333333333333333333333333333333333333333
+  tls:
+    existingSecret: hinata-mongodb-tls
+    clientSubject: CN=hinata-server
+seaweedfs:
+  image: registry.example.test/hinata-platform/seaweedfs@sha256:4444444444444444444444444444444444444444444444444444444444444444
+tests:
+  enabled: false

@@ -45,19 +45,23 @@ spec:
       {{- with $a.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
+      {{- with $a.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         {{- toYaml $a.podSecurityContext | nindent 8 }}
       containers:
         - name: app
           image: {{ include "hinata.image" $a.image }}
-          imagePullPolicy: {{ $a.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $a.image }}
           env:
             # The web app reads its server address at start (config.js).
             - name: HINATA_DEFAULT_SERVER
               value: {{ default (trimSuffix "/" .Values.serverUrl) $a.defaultServer | quote }}
           ports:
             - name: http
-              containerPort: 80
+              containerPort: {{ $a.containerPort }}
           securityContext:
             {{- toYaml $a.securityContext | nindent 12 }}
           resources:
@@ -71,6 +75,13 @@ spec:
               path: /
               port: http
             periodSeconds: 30
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
       {{- with $a.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

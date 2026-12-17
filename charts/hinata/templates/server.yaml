@@ -1,20 +1,23 @@
 {{- include "hinata.validate" . }}
+{{- if .Values.server.enabled }}
 {{- $name := include "hinata.server.fullname" . }}
 {{- $s := .Values.server }}
 {{- $secret := include "hinata.secretName" . }}
 {{- $x509 := include "hinata.mongodb.x509" . }}
+{{- $keystoreSecret := include "hinata.mongodb.keystoreSecret" . }}
+{{- $sa := include "hinata.server.serviceAccountName" . }}
 {{- $serverUrl := trimSuffix "/" .Values.serverUrl }}
 {{- $appUrl := trimSuffix "/" .Values.appUrl }}
 {{- $kmsAddress := include "hinata.kms.address" . }}
 {{- $kmsK8s := include "hinata.kms.kubernetesAuth" . }}
 {{- $kmsCa := include "hinata.kms.caSecretName" . }}
 {{- $kmsTokenSecret := ternary .Values.kms.external.tokenSecret "" (and (not .Values.kms.openbao.enabled) (eq .Values.kms.external.auth "token")) }}
-{{- if $kmsK8s }}
+{{- if and $kmsK8s $s.serviceAccount.create }}
 # Signs in to the key service; the token is mounted with the audience "openbao".
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $name }}
+  name: {{ $sa }}
   labels:
     {{- include "hinata.componentLabels" (dict "ctx" . "component" "server") | nindent 4 }}
 automountServiceAccountToken: false
@@ -63,7 +66,11 @@ spec:
     spec:
       {{- include "hinata.imagePullSecrets" . | nindent 6 }}
       {{- if $kmsK8s }}
-      serviceAccountName: {{ $name }}
+      serviceAccountName: {{ $sa }}
+      {{- end }}
+      {{- with $s.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
       {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -72,15 +79,16 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $s.podSecurityContext | nindent 8 }}
-      {{- if or $x509 .Values.kms.openbao.enabled }}
+      {{- $pemStores := and $x509 (not $keystoreSecret) }}
+      {{- if or $pemStores .Values.kms.openbao.enabled }}
       initContainers:
       {{- end }}
-      {{- if $x509 }}
+      {{- if $pemStores }}
         # Builds the PKCS#12 keystore and truststore the JVM needs from the PEM
         # certificates, then waits until MongoDB accepts TLS connections.
         - name: mongodb-keystores
           image: {{ include "hinata.image" $s.image }}
-          imagePullPolicy: {{ $s.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $s.image }}
           command: ["sh", "-c"]
           args:
             - |
@@ -120,11 +128,7 @@ spec:
           securityContext:
             {{- toYaml $s.securityContext | nindent 12 }}
           resources:
-            requests:
-              cpu: 10m
-              memory: 64Mi
-            limits:
-              memory: 256Mi
+            {{- toYaml $s.initResources | nindent 12 }}
           volumeMounts:
             - name: pki
               mountPath: /pki
@@ -139,7 +143,7 @@ spec:
         # start without its master key.
         - name: wait-for-openbao
           image: {{ include "hinata.image" $s.image }}
-          imagePullPolicy: {{ $s.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $s.image }}
           command: ["sh", "-c"]
           args:
             - |
@@ -163,11 +167,7 @@ spec:
           securityContext:
             {{- toYaml $s.securityContext | nindent 12 }}
           resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 128Mi
+            {{- toYaml $s.initResources | nindent 12 }}
           volumeMounts:
             - name: kms-ca
               mountPath: /etc/hinata/kms
@@ -178,10 +178,10 @@ spec:
       containers:
         - name: server
           image: {{ include "hinata.image" $s.image }}
-          imagePullPolicy: {{ $s.image.pullPolicy }}
+          imagePullPolicy: {{ include "hinata.imagePullPolicy" $s.image }}
           env:
             - name: SPRING_PROFILES_ACTIVE
-              value: prod
+              value: {{ $s.profiles | quote }}
             - name: HINATA_BASE_URL
               value: {{ $serverUrl | quote }}
             - name: HINATA_WEB_BASE_URL
@@ -261,6 +261,8 @@ spec:
               value: /etc/hinata/x509/hinata-app.p12
             - name: HINATA_MONGO_TLS_TRUSTSTORE
               value: /etc/hinata/x509/truststore.p12
+            {{- end }}
+            {{- if $pemStores }}
             - name: HINATA_MONGO_TLS_KEYSTORE_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -357,6 +359,10 @@ spec:
             {{- with $s.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- with $s.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -409,7 +415,17 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi
-        {{- if $x509 }}
+        {{- if $keystoreSecret }}
+        - name: x509
+          secret:
+            secretName: {{ $keystoreSecret }}
+            defaultMode: 0440
+            items:
+              - key: hinata-app.p12
+                path: hinata-app.p12
+              - key: truststore.p12
+                path: truststore.p12
+        {{- else if $x509 }}
         - name: x509
           emptyDir:
             medium: Memory
@@ -467,3 +483,4 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
