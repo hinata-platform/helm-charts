@@ -3,6 +3,59 @@ entries:
   hinata:
   - annotations:
       artifacthub.io/changes: |
+        - kind: changed
+          description: SeaweedFS 4.58 as default image
+      artifacthub.io/images: |
+        - name: hinata-server
+          image: ghcr.io/hinata-platform/hinata-server:latest
+        - name: hinata-app
+          image: ghcr.io/hinata-platform/hinata-app:latest
+        - name: mongo
+          image: docker.io/library/mongo:8.0
+        - name: seaweedfs
+          image: docker.io/chrislusf/seaweedfs:4.58
+        - name: openbao
+          image: quay.io/openbao/openbao:2.7.3
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Documentation
+          url: https://hinata.ahmadre.com/en/kubernetes.html
+        - name: Chart source
+          url: https://github.com/hinata-platform/helm-charts
+        - name: Hinata server
+          url: https://github.com/hinata-platform/hinata-server
+        - name: Hinata app
+          url: https://github.com/hinata-platform/hinata-app
+      artifacthub.io/prerelease: "false"
+    apiVersion: v2
+    appVersion: latest
+    created: "2026-12-20T06:25:33.399067136Z"
+    description: Self-hosted project management with Hinata. Installs the API server,
+      the web app, a MongoDB replica set with TLS and X.509 sign-in, SeaweedFS as
+      encrypted file storage and, optionally, OpenBao as key service.
+    digest: 5cdf926ce639b49aaac304899af93107941dbefe64f046ccfd73686914d4a045
+    home: https://hinata.ahmadre.com
+    icon: https://hinata.ahmadre.com/assets/favicon.svg
+    keywords:
+    - hinata
+    - project-management
+    - self-hosted
+    - time-tracking
+    kubeVersion: '>=1.27.0-0'
+    maintainers:
+    - name: Rebar Ahmad
+      url: https://github.com/Ahmadre
+    name: hinata
+    sources:
+    - https://github.com/hinata-platform/helm-charts
+    - https://github.com/hinata-platform/hinata-server
+    - https://github.com/hinata-platform/hinata-app
+    type: application
+    urls:
+    - https://github.com/hinata-platform/helm-charts/releases/download/hinata-0.5.1/hinata-0.5.1.tgz
+    version: 0.5.1
+  - annotations:
+      artifacthub.io/changes: |
         - kind: added
           description: secrets.generate=false for Argo CD and Flux, the chart then creates no Secret and asks for existing ones
         - kind: added
@@ -284,4 +337,4 @@ entries:
     urls:
     - https://github.com/hinata-platform/helm-charts/releases/download/hinata-0.1.0/hinata-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-17T23:25:39.887731227Z"
+generated: "2026-12-20T06:25:33.399079024Z"
