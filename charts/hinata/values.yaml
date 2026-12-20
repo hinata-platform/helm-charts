@@ -362,7 +362,7 @@ seaweedfs:
   enabled: true
   image:
     repository: docker.io/chrislusf/seaweedfs
-    tag: "4.48"
+    tag: "4.58"
     digest: ""
     pullPolicy: IfNotPresent
 

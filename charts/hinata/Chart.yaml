@@ -2,7 +2,7 @@ apiVersion: v2
 name: hinata
 description: Self-hosted project management with Hinata. Installs the API server, the web app, a MongoDB replica set with TLS and X.509 sign-in, SeaweedFS as encrypted file storage and, optionally, OpenBao as key service.
 type: application
-version: 0.5.0
+version: 0.5.1
 appVersion: "latest"
 kubeVersion: ">=1.27.0-0"
 home: https://hinata.ahmadre.com
@@ -39,19 +39,9 @@ annotations:
     - name: mongo
       image: docker.io/library/mongo:8.0
     - name: seaweedfs
-      image: docker.io/chrislusf/seaweedfs:4.48
+      image: docker.io/chrislusf/seaweedfs:4.58
     - name: openbao
       image: quay.io/openbao/openbao:2.7.3
   artifacthub.io/changes: |
-    - kind: added
-      description: secrets.generate=false for Argo CD and Flux, the chart then creates no Secret and asks for existing ones
-    - kind: added
-      description: Traefik IngressRoute objects as alternative to Ingress (ingressRoute.enabled)
-    - kind: added
-      description: server.enabled, to run the data services in a release of their own
-    - kind: added
-      description: Images as one string (registry/name@sha256:...) besides the map form
-    - kind: added
-      description: server.profiles, server.envFrom, server.hostAliases, app.hostAliases, app.containerPort, server.serviceAccount, server.initResources, mongodb.external.tls.keystoreSecret and tests.enabled
     - kind: changed
-      description: Every container has a CPU limit, the web app gets /tmp as emptyDir
+      description: SeaweedFS 4.58 as default image
